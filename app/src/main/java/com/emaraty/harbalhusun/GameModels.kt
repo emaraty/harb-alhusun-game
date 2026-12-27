@@ -3,7 +3,7 @@ package com.emaraty.harbalhusun
 enum class BlockMaterial(val baseHp: Float, val tier: Int) {
     WOOD(90f, 0),
     STONE(165f, 1),
-    STEEL(250f, 2);
+    STEEL(255f, 2);
 
     companion object {
         fun fromTier(t: Int): BlockMaterial = values().firstOrNull { it.tier == t } ?: WOOD
@@ -34,7 +34,17 @@ enum class HeroType(
 enum class ArenaTheme {
     SUNSET_OASIS,
     ARABIAN_NIGHT,
-    GOLDEN_NOON
+    GOLDEN_NOON,
+    RED_SANDSTORM,
+    COASTAL_FORT
+}
+
+enum class WeatherEffect {
+    GOLDEN_DUST,
+    FIREFLIES,
+    SANDSTORM,
+    VOLCANIC_EMBERS,
+    DESERT_RAIN
 }
 
 data class CastleBlock(
@@ -75,7 +85,7 @@ data class HeroUnit(
     var recoilTimer: Float = 0f
 ) {
     val alive: Boolean get() = hp > 0f
-    val damage: Float get() = type.baseDamage * (1f + (level - 1) * 0.16f)
+    val damage: Float get() = type.baseDamage * (1f + (level - 1) * 0.14f)
 }
 
 data class Projectile(
@@ -141,8 +151,13 @@ data class FloatingText(
 )
 
 data class StageDef(
-    val number: Int,
+    val level: Int,        // 1..50
+    val match: Int,        // 1..5 (5 = Boss match)
     val theme: ArenaTheme,
+    val moodIndex: Int,    // 0..9 unique per-level atmosphere lighting
+    val mirrorBg: Boolean,
+    val weather: WeatherEffect,
+    val musicTrackId: Int, // 1..50 unique war soundtrack per level
     val wind: Float,
     val enemyBlueprint: Int,
     val enemyWallTier: Int,
@@ -150,5 +165,9 @@ data class StageDef(
     val enemySquad: List<HeroType>,
     val aiAccuracy: Float,
     val rewardGold: Int,
-    val rewardTrophies: Int
-)
+    val rewardTrophies: Int,
+    val levelClearBonusGold: Int
+) {
+    val isBoss: Boolean get() = match == 5
+    val globalMatchIndex: Int get() = (level - 1) * 5 + (match - 1)
+}

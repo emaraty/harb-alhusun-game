@@ -3,6 +3,13 @@ package com.emaraty.harbalhusun
 import android.content.Context
 
 class GameStorage(context: Context) {
+    companion object {
+        const val TOTAL_LEVELS = 50
+        const val MATCHES_PER_LEVEL = 5
+        const val TOTAL_MATCHES = TOTAL_LEVELS * MATCHES_PER_LEVEL // 250
+        const val MAX_HERO_LEVEL = 15
+    }
+
     private val prefs = context.getSharedPreferences("harb_alhusun_save_v1", Context.MODE_PRIVATE)
 
     var isArabic: Boolean
@@ -11,6 +18,10 @@ class GameStorage(context: Context) {
             prefs.edit().putBoolean("is_arabic", value).apply()
             Strings.isArabic = value
         }
+
+    var musicEnabled: Boolean
+        get() = prefs.getBoolean("music_enabled", true)
+        set(value) = prefs.edit().putBoolean("music_enabled", value).apply()
 
     var soundEnabled: Boolean
         get() = prefs.getBoolean("sound_enabled", true)
@@ -21,20 +32,52 @@ class GameStorage(context: Context) {
         set(value) = prefs.edit().putBoolean("vibration_enabled", value).apply()
 
     var gold: Int
-        get() = prefs.getInt("gold", 260)
+        get() = prefs.getInt("gold", 280)
         set(value) = prefs.edit().putInt("gold", value.coerceAtLeast(0)).apply()
 
     var trophies: Int
         get() = prefs.getInt("trophies", 0)
         set(value) = prefs.edit().putInt("trophies", value.coerceAtLeast(0)).apply()
 
-    var unlockedStage: Int
-        get() = prefs.getInt("unlocked_stage", 1).coerceIn(1, 10)
-        set(value) = prefs.edit().putInt("unlocked_stage", value.coerceIn(1, 10)).apply()
+    /**
+     * Global unlocked match count: 0 means Level 1 Match 1 is unlocked (0 matches beaten),
+     * 5 means Level 1 completed (5/5) and Level 2 Match 1 unlocked, up to 250 (all beaten).
+     */
+    var completedMatchesCount: Int
+        get() = prefs.getInt("completed_matches_v4", 0).coerceIn(0, TOTAL_MATCHES)
+        set(value) = prefs.edit().putInt("completed_matches_v4", value.coerceIn(0, TOTAL_MATCHES)).apply()
 
-    var currentStage: Int
-        get() = prefs.getInt("current_stage", 1).coerceIn(1, unlockedStage)
-        set(value) = prefs.edit().putInt("current_stage", value.coerceIn(1, 10)).apply()
+    val unlockedLevel: Int
+        get() = ((completedMatchesCount / MATCHES_PER_LEVEL) + 1).coerceIn(1, TOTAL_LEVELS)
+
+    var currentLevel: Int
+        get() = prefs.getInt("current_level_v4", unlockedLevel).coerceIn(1, unlockedLevel)
+        set(value) = prefs.edit().putInt("current_level_v4", value.coerceIn(1, TOTAL_LEVELS)).apply()
+
+    var currentMatch: Int
+        get() {
+            val maxM = getMaxUnlockedMatchInLevel(currentLevel)
+            return prefs.getInt("current_match_v4", maxM).coerceIn(1, maxM)
+        }
+        set(value) = prefs.edit().putInt("current_match_v4", value.coerceIn(1, MATCHES_PER_LEVEL)).apply()
+
+    fun getCompletedMatchesInLevel(level: Int): Int {
+        val done = completedMatchesCount - (level - 1) * MATCHES_PER_LEVEL
+        return done.coerceIn(0, MATCHES_PER_LEVEL)
+    }
+
+    fun getMaxUnlockedMatchInLevel(level: Int): Int {
+        if (level > unlockedLevel) return 0
+        if (level < unlockedLevel) return MATCHES_PER_LEVEL
+        return ((completedMatchesCount % MATCHES_PER_LEVEL) + 1).coerceIn(1, MATCHES_PER_LEVEL)
+    }
+
+    fun markMatchCompleted(level: Int, match: Int) {
+        val nextCount = (level - 1) * MATCHES_PER_LEVEL + match
+        if (nextCount > completedMatchesCount) {
+            completedMatchesCount = nextCount
+        }
+    }
 
     var castleBlueprint: Int
         get() = prefs.getInt("castle_blueprint", 0).coerceIn(0, 2)
@@ -49,20 +92,20 @@ class GameStorage(context: Context) {
         set(value) = prefs.edit().putInt("wins", value).apply()
 
     fun getHeroLevel(type: HeroType): Int =
-        prefs.getInt("hero_lvl_${type.id}", 1).coerceIn(1, 5)
+        prefs.getInt("hero_lvl_${type.id}", 1).coerceIn(1, MAX_HERO_LEVEL)
 
     fun setHeroLevel(type: HeroType, level: Int) {
-        prefs.edit().putInt("hero_lvl_${type.id}", level.coerceIn(1, 5)).apply()
+        prefs.edit().putInt("hero_lvl_${type.id}", level.coerceIn(1, MAX_HERO_LEVEL)).apply()
     }
 
     fun getHeroUpgradeCost(type: HeroType): Int {
         val lvl = getHeroLevel(type)
-        return 110 * lvl + (lvl - 1) * 65
+        return 110 * lvl + (lvl - 1) * 70
     }
 
     fun getWallUpgradeCost(): Int = when (wallTier) {
-        0 -> 220
-        1 -> 480
+        0 -> 240
+        1 -> 540
         else -> 0
     }
 
@@ -85,10 +128,12 @@ class GameStorage(context: Context) {
 
     fun resetAllProgress() {
         val lang = isArabic
+        val mus = musicEnabled
         val snd = soundEnabled
         val vib = vibrationEnabled
         prefs.edit().clear().apply()
         isArabic = lang
+        musicEnabled = mus
         soundEnabled = snd
         vibrationEnabled = vib
     }

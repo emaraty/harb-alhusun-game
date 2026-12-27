@@ -37,6 +37,7 @@ class MainActivity : Activity(), BattleListener {
 
     private lateinit var storage: GameStorage
     private lateinit var sound: SoundEngine
+    private lateinit var music: WarMusicEngine
     private lateinit var assets: GameAssets
     private lateinit var engine: BattleEngine
     private lateinit var canvasView: GameCanvasView
@@ -47,9 +48,10 @@ class MainActivity : Activity(), BattleListener {
 
     private var currentScreen: ScreenMode = ScreenMode.HOME
     private var previousScreenBeforeSettings: ScreenMode = ScreenMode.HOME
+    private var inspectedLevelInMap: Int = 1
 
     private var lastResultVictory: Boolean = false
-    private var lastResultStage: StageDef = StageCatalog.getStage(1)
+    private var lastResultStage: StageDef = StageCatalog.getBattle(1, 1)
     private var lastResultGold: Int = 0
     private var lastResultTrophies: Int = 0
 
@@ -73,8 +75,10 @@ class MainActivity : Activity(), BattleListener {
             storage = GameStorage(this)
             Strings.isArabic = storage.isArabic
             sound = SoundEngine(this, storage)
+            music = WarMusicEngine(storage)
             assets = GameAssets(this)
             engine = BattleEngine(storage, sound).also { it.listener = this }
+            inspectedLevelInMap = storage.currentLevel
 
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -85,28 +89,19 @@ class MainActivity : Activity(), BattleListener {
             canvasView = GameCanvasView(this, engine, assets)
             rootLayout.addView(
                 canvasView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
 
             battleHudLayer = FrameLayout(this)
             rootLayout.addView(
                 battleHudLayer,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
 
             overlayLayer = FrameLayout(this)
             rootLayout.addView(
                 overlayLayer,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             )
 
             rootLayout.setOnApplyWindowInsetsListener { _, insets ->
@@ -127,11 +122,10 @@ class MainActivity : Activity(), BattleListener {
             setContentView(rootLayout)
 
             engine.startDemoBackdrop()
+            music.start(trackId = 0, boss = false)
             showScreen(ScreenMode.HOME)
 
-            rootLayout.post {
-                applyImmersiveFullscreen()
-            }
+            rootLayout.post { applyImmersiveFullscreen() }
         } catch (t: Throwable) {
             val errTv = TextView(this).apply {
                 text = "Startup Error:\n${t.javaClass.simpleName}: ${t.message}\n${t.stackTraceToString().take(800)}"
@@ -152,6 +146,7 @@ class MainActivity : Activity(), BattleListener {
         super.onResume()
         if (::rootLayout.isInitialized) rootLayout.post { applyImmersiveFullscreen() }
         if (::canvasView.isInitialized) canvasView.resumeLoop()
+        if (::music.isInitialized) music.resume()
     }
 
     override fun onPause() {
@@ -161,6 +156,12 @@ class MainActivity : Activity(), BattleListener {
             showScreen(ScreenMode.PAUSE)
         }
         if (::canvasView.isInitialized) canvasView.pauseLoop()
+        if (::music.isInitialized) music.pause()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::music.isInitialized) music.stop()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -172,6 +173,18 @@ class MainActivity : Activity(), BattleListener {
                 renderCurrentScreen()
             }
         }
+    }
+
+    private fun launchBattle(level: Int, match: Int) {
+        engine.startBattle(level, match)
+        music.setTrack(engine.currentStage.musicTrackId, engine.currentStage.isBoss)
+        showScreen(ScreenMode.BATTLE)
+    }
+
+    private fun returnToMenu() {
+        engine.startDemoBackdrop()
+        music.setTrack(0, false)
+        showScreen(ScreenMode.HOME)
     }
 
     @Deprecated("Deprecated in Java")
@@ -193,8 +206,7 @@ class MainActivity : Activity(), BattleListener {
             }
             ScreenMode.CASTLE, ScreenMode.STAGES, ScreenMode.RESULT -> {
                 sound.playClick()
-                engine.startDemoBackdrop()
-                showScreen(ScreenMode.HOME)
+                returnToMenu()
             }
             ScreenMode.HOME -> finish()
         }
@@ -271,11 +283,7 @@ class MainActivity : Activity(), BattleListener {
             return
         }
 
-        battleHudLayer.visibility = if (currentScreen == ScreenMode.PAUSE) {
-            View.VISIBLE
-        } else {
-            View.GONE
-        }
+        battleHudLayer.visibility = if (currentScreen == ScreenMode.PAUSE) View.VISIBLE else View.GONE
         overlayLayer.visibility = View.VISIBLE
 
         when (currentScreen) {
@@ -290,7 +298,7 @@ class MainActivity : Activity(), BattleListener {
     }
 
     // -------------------------------------------------------------------------
-    // HOME OVERLAY (GLOSSY MOBILE GAME MENU OVER LIVE PAINTED CASTLES)
+    // HOME OVERLAY
     // -------------------------------------------------------------------------
     private fun buildHomeOverlay() {
         val container = FrameLayout(this)
@@ -301,30 +309,52 @@ class MainActivity : Activity(), BattleListener {
         }
 
         topBar.addView(makeStatPill("🪙 ${storage.gold}", 0xDD3A220A.toInt(), 0xFFFFD166.toInt()))
-        topBar.addView(makeSpacer(dp(7)))
+        topBar.addView(makeSpacer(dp(6)))
         topBar.addView(makeStatPill("🏆 ${storage.trophies}", 0xDD1A2B4C.toInt(), 0xFF60A5FA.toInt()))
-        topBar.addView(makeSpacer(dp(7)))
-        topBar.addView(makeStatPill("${Strings.stage} ${storage.currentStage}/10", 0xDD133A2E.toInt(), 0xFF34D399.toInt()))
+        topBar.addView(makeSpacer(dp(6)))
+        topBar.addView(
+            makeStatPill(
+                "${Strings.stage} ${storage.currentLevel}/50 • ${storage.currentMatch}/5",
+                0xDD133A2E.toInt(), 0xFF34D399.toInt()
+            )
+        )
 
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+
+        // Quick War Music toggle icon right on Home bar
+        topBar.addView(
+            makeGlossyButton(
+                if (storage.musicEnabled) "🎵" else "🔇",
+                if (storage.musicEnabled) 0xFF15803D.toInt() else 0xFF475569.toInt(),
+                if (storage.musicEnabled) 0xFF14532D.toInt() else 0xFF1E293B.toInt(),
+                0xFFFFD166.toInt(),
+                textSizeSp = 14f, padH = dp(11), padV = dp(6)
+            ) {
+                storage.musicEnabled = !storage.musicEnabled
+                music.onMusicSettingChanged()
+                sound.playClick()
+                renderCurrentScreen()
+            }
+        )
+        topBar.addView(makeSpacer(dp(6)))
 
         topBar.addView(
             makeGlossyButton(
                 if (Strings.isArabic) "EN" else "عربي",
                 0xFF5B21B6.toInt(), 0xFF3B0764.toInt(), 0xFFFDE047.toInt(),
-                textSizeSp = 13f, padH = dp(14), padV = dp(7)
+                textSizeSp = 13f, padH = dp(13), padV = dp(6)
             ) {
                 sound.playClick()
                 storage.isArabic = !storage.isArabic
                 renderCurrentScreen()
             }
         )
-        topBar.addView(makeSpacer(dp(8)))
+        topBar.addView(makeSpacer(dp(6)))
         topBar.addView(
             makeGlossyButton(
-                "⚙ ${Strings.settings}",
+                "⚙",
                 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(),
-                textSizeSp = 13f, padH = dp(14), padV = dp(7)
+                textSizeSp = 14f, padH = dp(12), padV = dp(6)
             ) {
                 sound.playClick()
                 previousScreenBeforeSettings = ScreenMode.HOME
@@ -337,7 +367,7 @@ class MainActivity : Activity(), BattleListener {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         )
 
-        // Center Royal Crest + Battle Panel
+        // Center Royal Crest + Campaign Battle Panel
         val centerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -345,7 +375,6 @@ class MainActivity : Activity(), BattleListener {
             background = makeGlossyPanel(0xCC241338.toInt(), 0xCC12091E.toInt(), 0xFFFFD166.toInt(), dp(22), dp(2))
         }
 
-        // Painted Royal Emblem Crest beside Title
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -361,36 +390,33 @@ class MainActivity : Activity(), BattleListener {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        val title = TextView(this).apply {
+        titleCol.addView(TextView(this).apply {
             text = Strings.appTitle
             setTextColor(0xFFFFE57F.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             setShadowLayer(8f, 0f, 4f, 0xEE000000.toInt())
-        }
-        val subtitle = TextView(this).apply {
-            text = "${Strings.appSubtitle} • ${Strings.stage} ${storage.currentStage}: ${Strings.stageName(storage.currentStage)}"
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "${Strings.stage} ${storage.currentLevel}: ${Strings.levelName(storage.currentLevel)}  •  ${Strings.matchLabel} ${storage.currentMatch}/5"
             setTextColor(0xFFF8FAFC.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
-        }
-        titleCol.addView(title)
-        titleCol.addView(subtitle)
+        })
         headerRow.addView(titleCol)
 
         centerCol.addView(headerRow)
         centerCol.addView(makeSpacer(dp(11)))
 
-        // Primary Emerald-Gold Glossy BATTLE Button
+        val bossIcon = if (storage.currentMatch == 5) "👑 " else "🔥 "
         val playBtn = makeGlossyButton(
-            "🔥  ${Strings.play}  —  ${Strings.stage} ${storage.currentStage}",
+            "$bossIcon${Strings.play}  (${Strings.stage} ${storage.currentLevel} - ${storage.currentMatch}/5)",
             0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(),
-            textSizeSp = 18f, padH = dp(32), padV = dp(11)
+            textSizeSp = 17f, padH = dp(28), padV = dp(11)
         ) {
             sound.playClick()
-            engine.startBattle(storage.currentStage)
-            showScreen(ScreenMode.BATTLE)
+            launchBattle(storage.currentLevel, storage.currentMatch)
         }
         centerCol.addView(playBtn)
         centerCol.addView(makeSpacer(dp(10)))
@@ -400,33 +426,22 @@ class MainActivity : Activity(), BattleListener {
             gravity = Gravity.CENTER
         }
         rowBtns.addView(
-            makeGlossyButton(
-                "🏰 ${Strings.myCastle}",
-                0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(),
-                textSizeSp = 14f, padH = dp(16), padV = dp(9)
-            ) {
+            makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13.5f, dp(14), dp(9)) {
                 sound.playClick()
                 showScreen(ScreenMode.CASTLE)
             }
         )
         rowBtns.addView(makeSpacer(dp(8)))
         rowBtns.addView(
-            makeGlossyButton(
-                "🗺 ${Strings.stages}",
-                0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(),
-                textSizeSp = 14f, padH = dp(16), padV = dp(9)
-            ) {
+            makeGlossyButton("🗺 ${Strings.stages}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13.5f, dp(14), dp(9)) {
                 sound.playClick()
+                inspectedLevelInMap = storage.currentLevel
                 showScreen(ScreenMode.STAGES)
             }
         )
         rowBtns.addView(makeSpacer(dp(8)))
         rowBtns.addView(
-            makeGlossyButton(
-                "🚪 ${Strings.exitApp}",
-                0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(),
-                textSizeSp = 13f, padH = dp(14), padV = dp(9)
-            ) {
+            makeGlossyButton("🚪 ${Strings.exitApp}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 13f, dp(12), dp(9)) {
                 sound.playClick()
                 finish()
             }
@@ -445,7 +460,7 @@ class MainActivity : Activity(), BattleListener {
     }
 
     // -------------------------------------------------------------------------
-    // IN-BATTLE HUD (CASTLE VS CASTLE HP BARS + ILLUSTRATED HERO CARDS)
+    // IN-BATTLE HUD
     // -------------------------------------------------------------------------
     private fun buildBattleHud() {
         battleHudLayer.removeAllViews()
@@ -455,33 +470,32 @@ class MainActivity : Activity(), BattleListener {
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
-        // Row 1: Player Castle HP Bar | Stage & Wind Emblem | Enemy Castle HP Bar | Pause
         val barsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR // Always keep Player left, Enemy right matching battlefield!
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
 
         val (pWrap, pFill) = makeCastleHpBar(isPlayer = true)
         hudPlayerHpFill = pFill
         barsRow.addView(pWrap, LinearLayout.LayoutParams(0, dp(22), 1f))
-        barsRow.addView(makeSpacer(dp(8)))
+        barsRow.addView(makeSpacer(dp(7)))
 
         hudStageWindBadge = TextView(this).apply {
             setTextColor(0xFFFFE57F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(5), dp(12), dp(5))
+            setPadding(dp(11), dp(5), dp(11), dp(5))
             background = makeGlossyPanel(0xDD2B1840.toInt(), 0xDD150C24.toInt(), 0xFFFFD166.toInt(), dp(12), dp(1))
         }
         barsRow.addView(hudStageWindBadge)
-        barsRow.addView(makeSpacer(dp(8)))
+        barsRow.addView(makeSpacer(dp(7)))
 
         val (eWrap, eFill) = makeCastleHpBar(isPlayer = false)
         hudEnemyHpFill = eFill
         barsRow.addView(eWrap, LinearLayout.LayoutParams(0, dp(22), 1f))
-        barsRow.addView(makeSpacer(dp(8)))
+        barsRow.addView(makeSpacer(dp(7)))
 
         val pauseBtn = makeGlossyButton(
             "⏸", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFFFD166.toInt(),
@@ -496,7 +510,6 @@ class MainActivity : Activity(), BattleListener {
         topStack.addView(barsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         topStack.addView(makeSpacer(dp(5)))
 
-        // Row 2: Live Turn / Action Hint Pill
         hudTurnBanner = TextView(this).apply {
             setTextColor(0xFFFFFBEB.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
@@ -512,7 +525,6 @@ class MainActivity : Activity(), BattleListener {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         )
 
-        // Bottom Illustrated 3-Hero Selector Bar + Quick Heal button
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -552,11 +564,12 @@ class MainActivity : Activity(), BattleListener {
                 else intArrayOf(0xFFF87171.toInt(), 0xFFB91C1C.toInt())
             ).apply { cornerRadius = dp(8).toFloat() }
         }
-        val fillLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        wrap.addView(fill, fillLp)
+        wrap.addView(fill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         val lbl = TextView(this).apply {
-            text = if (isPlayer) Strings.t("🏰 قلعتك", "🏰 YOUR CASTLE") else Strings.t("🔥 قلعة الخصم", "🔥 ENEMY")
+            text = if (isPlayer) Strings.t("🏰 قلعتك", "🏰 YOUR CASTLE")
+            else if (engine.currentStage.isBoss) Strings.t("👑 الزعيم", "👑 BOSS")
+            else Strings.t("🔥 الخصم", "🔥 ENEMY")
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -575,16 +588,14 @@ class MainActivity : Activity(), BattleListener {
             w > 0 -> "→ $w"
             else -> "← ${abs(w)}"
         }
-        hudStageWindBadge?.text = "⚔ ${Strings.stage} ${st.number}  •  💨 $windTxt"
+        val tag = if (st.isBoss) "👑 ${Strings.stage} ${st.level} (${st.match}/5)" else "⚔ ${Strings.stage} ${st.level} (${st.match}/5)"
+        hudStageWindBadge?.text = "$tag  •  💨 $windTxt"
 
-        // Update Castle HP Fill Bars smoothly
         hudPlayerHpFill?.let { fill ->
             val parentW = (fill.parent as? View)?.width ?: 0
             if (parentW > 0) {
                 val frac = engine.getPlayerCastleHpFraction()
-                fill.layoutParams = fill.layoutParams.apply {
-                    width = ((parentW - dp(6)) * frac).toInt().coerceAtLeast(0)
-                }
+                fill.layoutParams = fill.layoutParams.apply { width = ((parentW - dp(6)) * frac).toInt().coerceAtLeast(0) }
                 fill.requestLayout()
             }
         }
@@ -592,9 +603,7 @@ class MainActivity : Activity(), BattleListener {
             val parentW = (fill.parent as? View)?.width ?: 0
             if (parentW > 0) {
                 val frac = engine.getEnemyCastleHpFraction()
-                fill.layoutParams = fill.layoutParams.apply {
-                    width = ((parentW - dp(6)) * frac).toInt().coerceAtLeast(0)
-                }
+                fill.layoutParams = fill.layoutParams.apply { width = ((parentW - dp(6)) * frac).toInt().coerceAtLeast(0) }
                 fill.requestLayout()
             }
         }
@@ -609,7 +618,6 @@ class MainActivity : Activity(), BattleListener {
         hudTurnBanner?.text = bannerText
         hudTurnBanner?.visibility = if (bannerText.isEmpty()) View.INVISIBLE else View.VISIBLE
 
-        // Rebuild Illustrated Hero Selector Cards
         val bar = hudHeroBar ?: return
         bar.removeAllViews()
         val activeHero = engine.getActivePlayerHero()
@@ -642,7 +650,6 @@ class MainActivity : Activity(), BattleListener {
                 setOnClickListener { engine.selectPlayerHeroById(h.id) }
             }
 
-            // Real painted Hero Portrait thumbnail!
             val avatar = ImageView(this).apply {
                 setImageBitmap(assets.getHero(h.type, facingRight = true))
                 scaleType = ImageView.ScaleType.FIT_CENTER
@@ -651,25 +658,22 @@ class MainActivity : Activity(), BattleListener {
             card.addView(makeSpacer(dp(6)))
 
             val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            val nameTv = TextView(this).apply {
+            infoCol.addView(TextView(this).apply {
                 text = "${Strings.heroName(h.type)} ${Strings.levelShort}${h.level}"
                 setTextColor(if (isSelected) 0xFFFFE57F.toInt() else Color.WHITE)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            }
-            val hpTv = TextView(this).apply {
+            })
+            infoCol.addView(TextView(this).apply {
                 text = if (h.alive) "❤ ${h.hp.toInt()}/${h.maxHp.toInt()}" else "✖"
                 setTextColor(if (h.alive) 0xFF86EFAC.toInt() else 0xFFFCA5A5.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            }
-            infoCol.addView(nameTv)
-            infoCol.addView(hpTv)
+            })
             card.addView(infoCol)
 
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bar.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(dp(4), 0, dp(4), 0)
-            }
-            bar.addView(card, lp)
+            })
         }
 
         val showHeal = (engine.phase == TurnPhase.PLAYER_AIM && activeHero?.type == HeroType.HEALER && activeHero.alive)
@@ -677,11 +681,10 @@ class MainActivity : Activity(), BattleListener {
     }
 
     // -------------------------------------------------------------------------
-    // MY CASTLE & UPGRADES OVERLAY (WITH PAINTED HERO & BLOCK PORTRAITS)
+    // MY CASTLE & UPGRADES OVERLAY
     // -------------------------------------------------------------------------
     private fun buildCastleOverlay() {
         val dim = FrameLayout(this).apply { setBackgroundColor(0xB8090714.toInt()) }
-
         val modal = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -692,21 +695,19 @@ class MainActivity : Activity(), BattleListener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = "🏰  ${Strings.myCastle}"
             setTextColor(0xFFFFE57F.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        header.addView(title)
+        })
         header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         header.addView(makeStatPill("🪙 ${storage.gold}", 0xDD3A220A.toInt(), 0xFFFFD166.toInt()))
         header.addView(makeSpacer(dp(8)))
         header.addView(
             makeGlossyButton(Strings.back, 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13f, dp(14), dp(6)) {
                 sound.playClick()
-                engine.startDemoBackdrop()
-                showScreen(ScreenMode.HOME)
+                returnToMenu()
             }
         )
         modal.addView(header)
@@ -720,7 +721,6 @@ class MainActivity : Activity(), BattleListener {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        // Blueprint selector box
         val bpBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
@@ -742,16 +742,12 @@ class MainActivity : Activity(), BattleListener {
                 engine.startDemoBackdrop()
                 renderCurrentScreen()
             }
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                setMargins(dp(3), dp(4), dp(3), 0)
-            }
-            bpRow.addView(b, lp)
+            bpRow.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(4), dp(3), 0) })
         }
         bpBox.addView(bpRow)
         topGrid.addView(bpBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f))
         topGrid.addView(makeSpacer(dp(8)))
 
-        // Wall Armor Upgrade box with real painted Block preview!
         val wallBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -793,9 +789,7 @@ class MainActivity : Activity(), BattleListener {
                 Toast.makeText(this, Strings.notEnoughGold, Toast.LENGTH_SHORT).show()
             }
         }
-        wallCol.addView(wallBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(4)
-        })
+        wallCol.addView(wallBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
         wallBox.addView(wallCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         topGrid.addView(wallBox, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.05f))
 
@@ -804,7 +798,6 @@ class MainActivity : Activity(), BattleListener {
         body.addView(makeSectionLabel(Strings.squadTitle))
         body.addView(makeSpacer(dp(6)))
 
-        // All 5 Illustrated Hero Cards
         val hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val heroesRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val squad = storage.getSelectedSquad().toMutableList()
@@ -827,35 +820,34 @@ class MainActivity : Activity(), BattleListener {
                 )
             }
 
-            // Real painted Hero Portrait!
             val portrait = ImageView(this).apply {
                 setImageBitmap(assets.getHero(type, facingRight = true))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            card.addView(portrait, LinearLayout.LayoutParams(dp(64), dp(64)))
+            card.addView(portrait, LinearLayout.LayoutParams(dp(62), dp(62)))
 
-            val badge = TextView(this).apply {
-                text = "${Strings.heroName(type)} (${Strings.levelShort}$lvl)"
+            card.addView(TextView(this).apply {
+                text = "${Strings.heroName(type)} (${Strings.levelShort}$lvl/${GameStorage.MAX_HERO_LEVEL})"
                 setTextColor(type.accentColor)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
-            }
-            val desc = TextView(this).apply {
+            })
+            card.addView(TextView(this).apply {
                 text = Strings.heroDesc(type)
                 setTextColor(0xFFCBD5E1.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                 gravity = Gravity.CENTER
                 minLines = 2
-            }
-            val stats = TextView(this).apply {
-                val hp = (type.baseHp * (1f + (lvl - 1) * 0.15f)).toInt()
-                val dmg = (type.baseDamage * (1f + (lvl - 1) * 0.16f)).toInt()
+            })
+            card.addView(TextView(this).apply {
+                val hp = (type.baseHp * (1f + (lvl - 1) * 0.14f)).toInt()
+                val dmg = (type.baseDamage * (1f + (lvl - 1) * 0.14f)).toInt()
                 text = "❤ $hp   ⚔ $dmg"
                 setTextColor(0xFFFDE68A.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
                 gravity = Gravity.CENTER
-            }
+            })
 
             val equipBtn = makeGlossyButton(
                 if (inSquad) "✓ ${Strings.equipped}" else "+ ${Strings.select}",
@@ -875,14 +867,15 @@ class MainActivity : Activity(), BattleListener {
                 }
             }
 
+            val canUpgrade = lvl < GameStorage.MAX_HERO_LEVEL
             val upgBtn = makeGlossyButton(
-                if (lvl < 5) "⬆ ${Strings.upgrade} 🪙$cost" else "★ ${Strings.maxLevel}",
-                if (lvl < 5) 0xFFD97706.toInt() else 0xFF475569.toInt(),
-                if (lvl < 5) 0xFF92400E.toInt() else 0xFF1E293B.toInt(),
-                if (lvl < 5) 0xFFFFE57F.toInt() else 0xFF94A3B8.toInt(),
+                if (canUpgrade) "⬆ ${Strings.upgrade} 🪙$cost" else "★ ${Strings.maxLevel}",
+                if (canUpgrade) 0xFFD97706.toInt() else 0xFF475569.toInt(),
+                if (canUpgrade) 0xFF92400E.toInt() else 0xFF1E293B.toInt(),
+                if (canUpgrade) 0xFFFFE57F.toInt() else 0xFF94A3B8.toInt(),
                 textSizeSp = 11.5f, padH = dp(8), padV = dp(5)
             ) {
-                if (lvl >= 5) return@makeGlossyButton
+                if (!canUpgrade) return@makeGlossyButton
                 if (storage.gold >= cost) {
                     storage.gold -= cost
                     storage.setHeroLevel(type, lvl + 1)
@@ -894,18 +887,14 @@ class MainActivity : Activity(), BattleListener {
                 }
             }
 
-            card.addView(badge)
-            card.addView(desc)
-            card.addView(stats)
             card.addView(makeSpacer(dp(5)))
             card.addView(equipBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             card.addView(makeSpacer(dp(4)))
             card.addView(upgBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-            val cardLp = LinearLayout.LayoutParams(dp(160), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            heroesRow.addView(card, LinearLayout.LayoutParams(dp(162), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 setMargins(dp(4), 0, dp(4), 0)
-            }
-            heroesRow.addView(card, cardLp)
+            })
         }
         hScroll.addView(heroesRow)
         body.addView(hScroll)
@@ -913,35 +902,37 @@ class MainActivity : Activity(), BattleListener {
         scroll.addView(body)
         modal.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val modalLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+        dim.addView(modal, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
             setMargins(dp(12), dp(6), dp(12), dp(6))
-        }
-        dim.addView(modal, modalLp)
+        })
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     // -------------------------------------------------------------------------
-    // STAGE SELECT OVERLAY
+    // 50-LEVEL x 5-MATCH CAMPAIGN MAP OVERLAY
     // -------------------------------------------------------------------------
     private fun buildStagesOverlay() {
-        val dim = FrameLayout(this).apply { setBackgroundColor(0xB8090714.toInt()) }
+        val dim = FrameLayout(this).apply { setBackgroundColor(0xBC090714.toInt()) }
         val modal = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            background = makeGlossyPanel(0xF2241638.toInt(), 0xF2120B1F.toInt(), 0xFF60A5FA.toInt(), dp(20), dp(2))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = makeGlossyPanel(0xF4241638.toInt(), 0xF4120B1F.toInt(), 0xFF60A5FA.toInt(), dp(20), dp(2))
         }
 
+        val unlockedMaxLevel = storage.unlockedLevel
+        if (inspectedLevelInMap > unlockedMaxLevel) inspectedLevelInMap = unlockedMaxLevel
+
+        // Header
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
-            text = "🗺  ${Strings.stages} (1 - 10)"
+        header.addView(TextView(this).apply {
+            text = "🗺  ${Strings.stages}  •  (${storage.completedMatchesCount}/250)"
             setTextColor(0xFFFFE57F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        header.addView(title)
+        })
         header.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         header.addView(
             makeGlossyButton(Strings.back, 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13f, dp(14), dp(6)) {
@@ -950,74 +941,163 @@ class MainActivity : Activity(), BattleListener {
             }
         )
         modal.addView(header)
-        modal.addView(makeSpacer(dp(10)))
+        modal.addView(makeSpacer(dp(7)))
 
+        // Interactive 5-Match Strip for the currently selected Level!
+        val selLvl = inspectedLevelInMap
+        val maxMatchInLvl = storage.getMaxUnlockedMatchInLevel(selLvl)
+        val doneInLvl = storage.getCompletedMatchesInLevel(selLvl)
+
+        val matchBarPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = makeGlossyPanel(0xFF332054.toInt(), 0xFF1C1230.toInt(), 0xFFFFD166.toInt(), dp(14), dp(2))
+        }
+        val lvlTitleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lvlTitleCol.addView(TextView(this).apply {
+            text = "${Strings.stage} $selLvl — ${Strings.levelName(selLvl)}"
+            setTextColor(0xFFFFE57F.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        })
+        lvlTitleCol.addView(TextView(this).apply {
+            text = "🎵 #${selLvl}  •  ${doneInLvl}/5"
+            setTextColor(0xFF93C5FD.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        })
+        matchBarPanel.addView(lvlTitleCol)
+        matchBarPanel.addView(makeSpacer(dp(10)))
+
+        for (m in 1..5) {
+            val mUnlocked = m <= maxMatchInLvl
+            val mBeaten = m <= doneInLvl
+            val isBoss = (m == 5)
+            val label = when {
+                !mUnlocked -> "🔒 $m"
+                isBoss -> "👑 5"
+                mBeaten -> "✓ $m"
+                else -> "⚔ $m"
+            }
+            val topC = when {
+                !mUnlocked -> 0xFF27272A.toInt()
+                isBoss -> 0xFFB91C1C.toInt()
+                mBeaten -> 0xFF15803D.toInt()
+                else -> 0xFFD97706.toInt()
+            }
+            val botC = when {
+                !mUnlocked -> 0xFF18181B.toInt()
+                isBoss -> 0xFF7F1D1D.toInt()
+                mBeaten -> 0xFF14532D.toInt()
+                else -> 0xFF92400E.toInt()
+            }
+            val b = makeGlossyButton(
+                label, topC, botC,
+                if (mUnlocked) 0xFFFFE57F.toInt() else 0xFF52525B.toInt(),
+                textSizeSp = 12.5f, padH = dp(8), padV = dp(7)
+            ) {
+                if (mUnlocked) {
+                    sound.playClick()
+                    launchBattle(selLvl, m)
+                }
+            }.apply { alpha = if (mUnlocked) 1f else 0.45f }
+            matchBarPanel.addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        modal.addView(matchBarPanel)
+        modal.addView(makeSpacer(dp(8)))
+
+        // Scrollable 50-Level Grid (10 rows x 5 columns = all 50 levels!)
         val scroll = ScrollView(this)
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val unlockedMax = storage.unlockedStage
 
-        for (rowIdx in 0..1) {
+        for (rowIdx in 0 until 10) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
-            for (c in 0..4) {
-                val stNum = rowIdx * 5 + c + 1
-                val st = StageCatalog.getStage(stNum)
-                val isUnlocked = stNum <= unlockedMax
-                val icon = when (st.theme) {
+            for (c in 0 until 5) {
+                val lvlNum = rowIdx * 5 + c + 1
+                val previewDef = StageCatalog.getBattle(lvlNum, 1)
+                val isUnlocked = lvlNum <= unlockedMaxLevel
+                val isSelected = (lvlNum == inspectedLevelInMap)
+                val doneCount = storage.getCompletedMatchesInLevel(lvlNum)
+                val worldIcon = when (previewDef.theme) {
                     ArenaTheme.SUNSET_OASIS -> "🌅"
-                    ArenaTheme.ARABIAN_NIGHT -> "🌙"
+                    ArenaTheme.COASTAL_FORT -> "⛵"
                     ArenaTheme.GOLDEN_NOON -> "☀️"
+                    ArenaTheme.RED_SANDSTORM -> "🌪"
+                    ArenaTheme.ARABIAN_NIGHT -> "🌙"
                 }
 
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    setPadding(dp(6), dp(7), dp(6), dp(7))
                     background = makeGlossyPanel(
-                        if (isUnlocked) 0xFF2D214A.toInt() else 0xFF181928.toInt(),
-                        if (isUnlocked) 0xFF1B1430.toInt() else 0xFF10111C.toInt(),
-                        if (stNum == storage.currentStage) 0xFFFFE066.toInt()
-                        else if (isUnlocked) 0xFF38BDF8.toInt() else 0xFF334155.toInt(),
-                        dp(14),
-                        if (stNum == storage.currentStage) dp(2) else dp(1)
+                        when {
+                            isSelected -> 0xFF4C2882.toInt()
+                            doneCount == 5 -> 0xFF183D2C.toInt()
+                            isUnlocked -> 0xFF281E42.toInt()
+                            else -> 0xFF171824.toInt()
+                        },
+                        when {
+                            isSelected -> 0xFF2A144D.toInt()
+                            doneCount == 5 -> 0xFF0E261B.toInt()
+                            isUnlocked -> 0xFF171128.toInt()
+                            else -> 0xFF0F101A.toInt()
+                        },
+                        when {
+                            isSelected -> 0xFFFFE57F.toInt()
+                            doneCount == 5 -> 0xFF34D399.toInt()
+                            isUnlocked -> 0xFF38BDF8.toInt()
+                            else -> 0xFF334155.toInt()
+                        },
+                        dp(12),
+                        if (isSelected) dp(2) else dp(1)
                     )
-                    alpha = if (isUnlocked) 1f else 0.48f
+                    alpha = if (isUnlocked) 1f else 0.46f
                     isClickable = isUnlocked
                     setOnClickListener {
                         if (isUnlocked) {
                             sound.playClick()
-                            engine.startBattle(stNum)
-                            showScreen(ScreenMode.BATTLE)
+                            inspectedLevelInMap = lvlNum
+                            // Preview that level's background & war soundtrack live!
+                            storage.currentLevel = lvlNum
+                            storage.currentMatch = storage.getMaxUnlockedMatchInLevel(lvlNum)
+                            engine.startDemoBackdrop()
+                            music.setTrack(lvlNum, false)
+                            renderCurrentScreen()
                         }
                     }
                 }
 
                 card.addView(TextView(this).apply {
-                    text = if (isUnlocked) "$icon ${Strings.stage} $stNum" else "🔒 $stNum"
+                    text = if (isUnlocked) "$worldIcon $lvlNum" else "🔒 $lvlNum"
                     setTextColor(if (isUnlocked) 0xFFFFE57F.toInt() else 0xFF94A3B8.toInt())
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     gravity = Gravity.CENTER
                 })
                 card.addView(TextView(this).apply {
-                    text = Strings.stageName(stNum)
+                    text = Strings.levelName(lvlNum)
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
                     gravity = Gravity.CENTER
+                    maxLines = 1
                 })
+                val dots = (1..5).joinToString("") { k -> if (k <= doneCount) "●" else "○" }
                 card.addView(TextView(this).apply {
-                    text = "🪙 ${st.rewardGold}"
-                    setTextColor(0xFF86EFAC.toInt())
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    text = if (doneCount == 5) "★★★★★" else dots
+                    setTextColor(if (doneCount == 5) 0xFFFFE066.toInt() else 0xFF86EFAC.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                     gravity = Gravity.CENTER
                 })
 
-                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    setMargins(dp(4), dp(4), dp(4), dp(4))
-                }
-                row.addView(card, lp)
+                row.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
             }
             grid.addView(row)
         }
@@ -1025,74 +1105,85 @@ class MainActivity : Activity(), BattleListener {
         scroll.addView(grid)
         modal.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val modalLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-            setMargins(dp(14), dp(8), dp(14), dp(8))
-        }
-        dim.addView(modal, modalLp)
+        dim.addView(modal, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            setMargins(dp(12), dp(6), dp(12), dp(6))
+        })
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     // -------------------------------------------------------------------------
-    // SETTINGS / PAUSE / RESULT OVERLAYS
+    // SETTINGS OVERLAY (WITH WAR MUSIC + SFX + VIBRATION + LANGUAGE)
     // -------------------------------------------------------------------------
     private fun buildSettingsOverlay() {
-        val dim = FrameLayout(this).apply { setBackgroundColor(0xC0090714.toInt()) }
+        val dim = FrameLayout(this).apply { setBackgroundColor(0xC4090714.toInt()) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(16), dp(24), dp(16))
+            setPadding(dp(24), dp(14), dp(24), dp(14))
             background = makeGlossyPanel(0xF5241638.toInt(), 0xF5120B1F.toInt(), 0xFFFFD166.toInt(), dp(20), dp(2))
         }
 
         card.addView(TextView(this).apply {
             text = "⚙  ${Strings.settings}"
             setTextColor(0xFFFFE57F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         })
-        card.addView(makeSpacer(dp(12)))
+        card.addView(makeSpacer(dp(10)))
+
+        val btnLp = { LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) } }
 
         card.addView(
-            makeGlossyButton("🌐  ${Strings.langButton}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13.5f, dp(18), dp(9)) {
+            makeGlossyButton("🌐  ${Strings.langButton}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13f, dp(16), dp(8)) {
                 sound.playClick()
                 storage.isArabic = !storage.isArabic
                 renderCurrentScreen()
             },
-            LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT)
+            btnLp()
         )
-        card.addView(makeSpacer(dp(8)))
-
+        card.addView(
+            makeGlossyButton(
+                "🎵  ${Strings.music}: ${if (storage.musicEnabled) Strings.on else Strings.off}",
+                if (storage.musicEnabled) 0xFF22C55E.toInt() else 0xFF475569.toInt(),
+                if (storage.musicEnabled) 0xFF15803D.toInt() else 0xFF1E293B.toInt(),
+                if (storage.musicEnabled) 0xFF86EFAC.toInt() else 0xFF94A3B8.toInt(),
+                13f, dp(16), dp(8)
+            ) {
+                storage.musicEnabled = !storage.musicEnabled
+                music.onMusicSettingChanged()
+                sound.playClick()
+                renderCurrentScreen()
+            },
+            btnLp()
+        )
         card.addView(
             makeGlossyButton(
                 "🔊  ${Strings.sound}: ${if (storage.soundEnabled) Strings.on else Strings.off}",
                 if (storage.soundEnabled) 0xFF22C55E.toInt() else 0xFF475569.toInt(),
                 if (storage.soundEnabled) 0xFF15803D.toInt() else 0xFF1E293B.toInt(),
                 if (storage.soundEnabled) 0xFF86EFAC.toInt() else 0xFF94A3B8.toInt(),
-                13.5f, dp(18), dp(9)
+                13f, dp(16), dp(8)
             ) {
                 storage.soundEnabled = !storage.soundEnabled
                 sound.playClick()
                 renderCurrentScreen()
             },
-            LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT)
+            btnLp()
         )
-        card.addView(makeSpacer(dp(8)))
-
         card.addView(
             makeGlossyButton(
                 "📳  ${Strings.vibration}: ${if (storage.vibrationEnabled) Strings.on else Strings.off}",
                 if (storage.vibrationEnabled) 0xFF22C55E.toInt() else 0xFF475569.toInt(),
                 if (storage.vibrationEnabled) 0xFF15803D.toInt() else 0xFF1E293B.toInt(),
                 if (storage.vibrationEnabled) 0xFF86EFAC.toInt() else 0xFF94A3B8.toInt(),
-                13.5f, dp(18), dp(9)
+                13f, dp(16), dp(8)
             ) {
                 storage.vibrationEnabled = !storage.vibrationEnabled
                 sound.vibrate(30, 140)
                 renderCurrentScreen()
             },
-            LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT)
+            btnLp()
         )
-        card.addView(makeSpacer(dp(10)))
 
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1102,63 +1193,68 @@ class MainActivity : Activity(), BattleListener {
             makeGlossyButton("🗑 ${Strings.resetProgress}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 12.5f, dp(14), dp(8)) {
                 sound.playClick()
                 storage.resetAllProgress()
-                engine.startDemoBackdrop()
+                inspectedLevelInMap = 1
                 Toast.makeText(this, Strings.resetDone, Toast.LENGTH_SHORT).show()
-                showScreen(ScreenMode.HOME)
+                returnToMenu()
             }
         )
         bottomRow.addView(makeSpacer(dp(10)))
         bottomRow.addView(
-            makeGlossyButton(Strings.close, 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFE2E8F0.toInt(), 13.5f, dp(22), dp(8)) {
+            makeGlossyButton(Strings.close, 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFE2E8F0.toInt(), 13f, dp(22), dp(8)) {
                 sound.playClick()
                 showScreen(previousScreenBeforeSettings)
             }
         )
         card.addView(bottomRow)
 
-        dim.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(card)
+        }
+        dim.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    // -------------------------------------------------------------------------
+    // PAUSE OVERLAY
+    // -------------------------------------------------------------------------
     private fun buildPauseOverlay() {
         val dim = FrameLayout(this).apply { setBackgroundColor(0xC0090714.toInt()) }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(26), dp(18), dp(26), dp(18))
+            setPadding(dp(26), dp(16), dp(26), dp(16))
             background = makeGlossyPanel(0xF5241638.toInt(), 0xF5120B1F.toInt(), 0xFFFFD166.toInt(), dp(20), dp(2))
         }
 
         card.addView(TextView(this).apply {
             text = "⏸  ${Strings.pauseTitle}"
             setTextColor(0xFFFFE57F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         })
-        card.addView(makeSpacer(dp(12)))
+        card.addView(makeSpacer(dp(10)))
 
-        val wLp = { LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) } }
-        card.addView(makeGlossyButton("▶  ${Strings.resume}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFF86EFAC.toInt(), 14.5f, dp(16), dp(9)) {
+        val wLp = { LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(7) } }
+        card.addView(makeGlossyButton("▶  ${Strings.resume}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFF86EFAC.toInt(), 14f, dp(16), dp(8)) {
             sound.playClick()
             engine.paused = false
             showScreen(ScreenMode.BATTLE)
         }, wLp())
-        card.addView(makeGlossyButton("🔄  ${Strings.restart}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 14f, dp(16), dp(9)) {
+        card.addView(makeGlossyButton("🔄  ${Strings.restart}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13.5f, dp(16), dp(8)) {
             sound.playClick()
-            engine.startBattle(engine.currentStage.number)
-            showScreen(ScreenMode.BATTLE)
+            launchBattle(engine.currentStage.level, engine.currentStage.match)
         }, wLp())
-        card.addView(makeGlossyButton("⚙  ${Strings.settings}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 14f, dp(16), dp(9)) {
+        card.addView(makeGlossyButton("⚙  ${Strings.settings}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13.5f, dp(16), dp(8)) {
             sound.playClick()
             previousScreenBeforeSettings = ScreenMode.PAUSE
             showScreen(ScreenMode.SETTINGS)
         }, wLp())
-        card.addView(makeGlossyButton("🏠  ${Strings.exitToMenu}", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13.5f, dp(16), dp(8)) {
+        card.addView(makeGlossyButton("🏠  ${Strings.exitToMenu}", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13f, dp(16), dp(8)) {
             sound.playClick()
-            engine.startDemoBackdrop()
-            showScreen(ScreenMode.HOME)
+            returnToMenu()
         }, wLp())
-        card.addView(makeGlossyButton("🚪  ${Strings.exitApp}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 13.5f, dp(16), dp(8)) {
+        card.addView(makeGlossyButton("🚪  ${Strings.exitApp}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 13f, dp(16), dp(8)) {
             sound.playClick()
             finish()
         }, LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1167,6 +1263,9 @@ class MainActivity : Activity(), BattleListener {
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    // -------------------------------------------------------------------------
+    // SPACIOUS 2-COLUMN VICTORY / DEFEAT OVERLAY
+    // -------------------------------------------------------------------------
     private fun buildResultOverlay() {
         val dim = FrameLayout(this).apply {
             setBackgroundColor(0xD4070512.toInt())
@@ -1180,7 +1279,6 @@ class MainActivity : Activity(), BattleListener {
         val screenW = resources.displayMetrics.widthPixels
         val cardW = minOf((screenW * 0.86f).toInt(), dp(540))
 
-        // Spacious 2-column landscape modal (Emblem + Stars on one side, Title + Rewards + 2-row Buttons on the other)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1189,7 +1287,7 @@ class MainActivity : Activity(), BattleListener {
             elevation = dp(10).toFloat()
         }
 
-        // Column 1: Big Painted Victory Trophy / Defeat Shield + Stars
+        // Column 1: Emblem + Stars
         val emblemCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1213,9 +1311,9 @@ class MainActivity : Activity(), BattleListener {
             })
         } else {
             emblemCol.addView(TextView(this).apply {
-                text = "⚔  ${Strings.stage} ${lastResultStage.number}"
+                text = "${Strings.stage} ${lastResultStage.level} (${lastResultStage.match}/5)"
                 setTextColor(0xFFFCA5A5.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 gravity = Gravity.CENTER
             })
@@ -1223,29 +1321,36 @@ class MainActivity : Activity(), BattleListener {
         card.addView(emblemCol, LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT))
         card.addView(makeSpacer(dp(16)))
 
-        // Column 2: Clear Title, Stage Subtitle, Reward Pills, and Spacious 2-Row Buttons
+        // Column 2: Title, Match/Level Status, Rewards, 2-Row Buttons
         val infoCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
         }
 
+        val isLevelCleared = lastResultVictory && lastResultStage.match == GameStorage.MATCHES_PER_LEVEL
+        val isAllCleared = isLevelCleared && lastResultStage.level == GameStorage.TOTAL_LEVELS
+
         infoCol.addView(TextView(this).apply {
-            text = if (lastResultVictory) Strings.victory else Strings.defeat
+            text = when {
+                isAllCleared -> Strings.campaignComplete
+                isLevelCleared -> "👑 ${Strings.levelComplete}"
+                lastResultVictory -> Strings.victory
+                else -> Strings.defeat
+            }
             setTextColor(if (lastResultVictory) 0xFFFFE57F.toInt() else 0xFFFCA5A5.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isAllCleared) 18f else 24f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             setShadowLayer(6f, 0f, 3f, 0xEE000000.toInt())
         })
         infoCol.addView(TextView(this).apply {
-            text = "${Strings.stage} ${lastResultStage.number} — ${Strings.stageName(lastResultStage.number)}"
+            text = "${Strings.stage} ${lastResultStage.level}: ${Strings.levelName(lastResultStage.level)}  •  ${Strings.matchLabel} ${lastResultStage.match}/5"
             setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
         })
         infoCol.addView(makeSpacer(dp(10)))
 
-        // Distinct High-Contrast Reward Pills Row
         val rewardRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1258,24 +1363,32 @@ class MainActivity : Activity(), BattleListener {
         infoCol.addView(rewardRow)
         infoCol.addView(makeSpacer(dp(14)))
 
-        // Row 1: Big Full-Width Primary CTA Button (Next Stage / Retry)
-        val primaryBtn = if (lastResultVictory && lastResultStage.number < 10) {
-            makeGlossyButton("⚔  ${Strings.nextStage}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 16f, dp(16), dp(11)) {
-                sound.playClick()
-                engine.startBattle(lastResultStage.number + 1)
-                showScreen(ScreenMode.BATTLE)
+        val primaryBtn = when {
+            lastResultVictory && lastResultStage.match < GameStorage.MATCHES_PER_LEVEL -> {
+                val nextM = lastResultStage.match + 1
+                val lbl = if (nextM == 5) "👑  ${Strings.bossMatch} (5/5)" else "⚔  ${Strings.nextMatch} ($nextM/5)"
+                makeGlossyButton(lbl, 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 15.5f, dp(16), dp(11)) {
+                    sound.playClick()
+                    launchBattle(lastResultStage.level, nextM)
+                }
             }
-        } else {
-            makeGlossyButton("🔄  ${Strings.retry}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 16f, dp(16), dp(11)) {
-                sound.playClick()
-                engine.startBattle(lastResultStage.number)
-                showScreen(ScreenMode.BATTLE)
+            lastResultVictory && lastResultStage.level < GameStorage.TOTAL_LEVELS -> {
+                val nextL = lastResultStage.level + 1
+                makeGlossyButton("⚔  ${Strings.nextLevel} ($nextL)", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 15.5f, dp(16), dp(11)) {
+                    sound.playClick()
+                    launchBattle(nextL, 1)
+                }
+            }
+            else -> {
+                makeGlossyButton("🔄  ${Strings.retry}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 15.5f, dp(16), dp(11)) {
+                    sound.playClick()
+                    launchBattle(lastResultStage.level, lastResultStage.match)
+                }
             }
         }
         infoCol.addView(primaryBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         infoCol.addView(makeSpacer(dp(9)))
 
-        // Row 2: Two Equal-Width Secondary Buttons (My Castle | Main Menu) — NEVER squished!
         val secondaryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -1284,6 +1397,7 @@ class MainActivity : Activity(), BattleListener {
             makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13f, dp(8), dp(9)) {
                 sound.playClick()
                 engine.startDemoBackdrop()
+                music.setTrack(0, false)
                 showScreen(ScreenMode.CASTLE)
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -1292,8 +1406,7 @@ class MainActivity : Activity(), BattleListener {
         secondaryRow.addView(
             makeGlossyButton("🏠 ${Strings.exitToMenu}", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13f, dp(8), dp(9)) {
                 sound.playClick()
-                engine.startDemoBackdrop()
-                showScreen(ScreenMode.HOME)
+                returnToMenu()
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
@@ -1301,13 +1414,9 @@ class MainActivity : Activity(), BattleListener {
 
         card.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        // Wrap in ScrollView so even ultra-short screens never clip a single pixel
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            addView(
-                card,
-                FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
-            )
+            addView(card, FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         }
         dim.addView(scroll, FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -1319,9 +1428,9 @@ class MainActivity : Activity(), BattleListener {
     private fun makeStatPill(text: String, bgCol: Int, borderCol: Int): TextView = TextView(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        setPadding(dp(12), dp(6), dp(12), dp(6))
+        setPadding(dp(11), dp(5), dp(11), dp(5))
         background = makeGlossyPanel(bgCol, 0xEE0D0A14.toInt(), borderCol, dp(14), dp(1))
     }
 

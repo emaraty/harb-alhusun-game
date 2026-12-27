@@ -6,15 +6,20 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 
 /**
- * Loads and caches all hand-painted WebP game sprites (backgrounds, rolling wagon, blocks, dome,
- * cannon, 5 heroes, painted projectiles, cartoon explosion bursts, and UI crests).
+ * Loads and caches all hand-painted WebP game sprites (5 panoramic Arabian arenas + mirrored variants,
+ * rolling wagon, blocks, dome, cannon, 5 heroes, painted projectiles, cartoon explosion bursts, and UI crests).
  */
 class GameAssets(context: Context) {
     private val res = context.resources
 
-    val bgSunset: Bitmap = decode(R.drawable.bg_sunset_oasis)
-    val bgNight: Bitmap = decode(R.drawable.bg_arabian_night)
-    val bgNoon: Bitmap = decode(R.drawable.bg_golden_noon)
+    private val bgMap: Map<ArenaTheme, Bitmap> = mapOf(
+        ArenaTheme.SUNSET_OASIS to decode(R.drawable.bg_sunset_oasis),
+        ArenaTheme.ARABIAN_NIGHT to decode(R.drawable.bg_arabian_night),
+        ArenaTheme.GOLDEN_NOON to decode(R.drawable.bg_golden_noon),
+        ArenaTheme.RED_SANDSTORM to decode(R.drawable.bg_red_sandstorm),
+        ArenaTheme.COASTAL_FORT to decode(R.drawable.bg_coastal_fort)
+    )
+    private val bgMirroredCache = mutableMapOf<ArenaTheme, Bitmap>()
 
     val wagonRight: Bitmap = decode(R.drawable.siege_wagon)
     val wagonLeft: Bitmap = flipH(wagonRight)
@@ -27,13 +32,11 @@ class GameAssets(context: Context) {
     val blockSteel: Bitmap = decode(R.drawable.block_steel)
     val roofDome: Bitmap = decode(R.drawable.roof_dome)
 
-    // Painted Projectiles & Explosion Burst VFX
     val fxExplosion: Bitmap = decode(R.drawable.fx_explosion)
     val projBomb: Bitmap = decode(R.drawable.proj_bomb)
     val projBoulder: Bitmap = decode(R.drawable.proj_boulder)
     val projFireball: Bitmap = decode(R.drawable.proj_fireball)
 
-    // Painted UI Emblems (Home Crest, Victory Trophy, Defeat Shield)
     val uiLogoCrest: Bitmap = decode(R.drawable.ui_logo_crest)
     val uiVictoryCrest: Bitmap = decode(R.drawable.ui_victory_crest)
     val uiDefeatCrest: Bitmap = decode(R.drawable.ui_defeat_crest)
@@ -48,10 +51,10 @@ class GameAssets(context: Context) {
 
     val heroesLeft: Map<HeroType, Bitmap> = heroesRight.mapValues { (_, bmp) -> flipH(bmp) }
 
-    fun getBackground(theme: ArenaTheme): Bitmap = when (theme) {
-        ArenaTheme.SUNSET_OASIS -> bgSunset
-        ArenaTheme.ARABIAN_NIGHT -> bgNight
-        ArenaTheme.GOLDEN_NOON -> bgNoon
+    fun getBackground(theme: ArenaTheme, mirror: Boolean = false): Bitmap {
+        val base = bgMap[theme] ?: bgMap.values.first()
+        if (!mirror) return base
+        return bgMirroredCache.getOrPut(theme) { flipH(base) }
     }
 
     fun getBlock(mat: BlockMaterial): Bitmap = when (mat) {

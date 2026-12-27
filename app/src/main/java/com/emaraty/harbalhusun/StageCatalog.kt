@@ -1,5 +1,7 @@
 package com.emaraty.harbalhusun
 
+import kotlin.random.Random
+
 object StageCatalog {
     const val WORLD_W = 1600f
     const val WORLD_H = 900f
@@ -11,137 +13,112 @@ object StageCatalog {
     const val COLS = 4
 
     const val PLAYER_BASE_X = 96f
-    const val ENEMY_BASE_X = 1176f // 1176 + 4*82 = 1504
+    const val ENEMY_BASE_X = 1176f
 
-    val stages: List<StageDef> = listOf(
-        StageDef(
-            number = 1,
-            theme = ArenaTheme.SUNSET_OASIS,
-            wind = 0f,
-            enemyBlueprint = 0,
-            enemyWallTier = 0,
-            enemyHeroLevel = 1,
-            enemySquad = listOf(HeroType.BOMBER, HeroType.SNIPER, HeroType.BOMBER),
-            aiAccuracy = 0.56f,
-            rewardGold = 150,
-            rewardTrophies = 20
-        ),
-        StageDef(
-            number = 2,
-            theme = ArenaTheme.GOLDEN_NOON,
-            wind = 18f,
-            enemyBlueprint = 2,
-            enemyWallTier = 0,
-            enemyHeroLevel = 1,
-            enemySquad = listOf(HeroType.BOMBER, HeroType.TRIFIRE, HeroType.SNIPER),
-            aiAccuracy = 0.62f,
-            rewardGold = 180,
-            rewardTrophies = 25
-        ),
-        StageDef(
-            number = 3,
-            theme = ArenaTheme.SUNSET_OASIS,
-            wind = -30f,
-            enemyBlueprint = 1,
-            enemyWallTier = 0,
-            enemyHeroLevel = 2,
-            enemySquad = listOf(HeroType.SNIPER, HeroType.CRUSHER, HeroType.BOMBER),
-            aiAccuracy = 0.66f,
-            rewardGold = 210,
-            rewardTrophies = 30
-        ),
-        StageDef(
-            number = 4,
-            theme = ArenaTheme.ARABIAN_NIGHT,
-            wind = 40f,
-            enemyBlueprint = 0,
-            enemyWallTier = 1,
-            enemyHeroLevel = 2,
-            enemySquad = listOf(HeroType.BOMBER, HeroType.HEALER, HeroType.TRIFIRE),
-            aiAccuracy = 0.70f,
-            rewardGold = 250,
-            rewardTrophies = 35
-        ),
-        StageDef(
-            number = 5,
-            theme = ArenaTheme.ARABIAN_NIGHT,
-            wind = -52f,
-            enemyBlueprint = 1,
-            enemyWallTier = 1,
-            enemyHeroLevel = 2,
-            enemySquad = listOf(HeroType.TRIFIRE, HeroType.SNIPER, HeroType.CRUSHER),
-            aiAccuracy = 0.74f,
-            rewardGold = 290,
-            rewardTrophies = 40
-        ),
-        StageDef(
-            number = 6,
-            theme = ArenaTheme.GOLDEN_NOON,
-            wind = 62f,
-            enemyBlueprint = 2,
-            enemyWallTier = 1,
-            enemyHeroLevel = 3,
-            enemySquad = listOf(HeroType.CRUSHER, HeroType.HEALER, HeroType.BOMBER),
-            aiAccuracy = 0.78f,
-            rewardGold = 330,
-            rewardTrophies = 45
-        ),
-        StageDef(
-            number = 7,
-            theme = ArenaTheme.SUNSET_OASIS,
-            wind = -80f,
-            enemyBlueprint = 1,
-            enemyWallTier = 1,
-            enemyHeroLevel = 3,
-            enemySquad = listOf(HeroType.SNIPER, HeroType.TRIFIRE, HeroType.HEALER),
-            aiAccuracy = 0.82f,
-            rewardGold = 380,
-            rewardTrophies = 50
-        ),
-        StageDef(
-            number = 8,
-            theme = ArenaTheme.ARABIAN_NIGHT,
-            wind = 88f,
-            enemyBlueprint = 2,
-            enemyWallTier = 2,
-            enemyHeroLevel = 4,
-            enemySquad = listOf(HeroType.CRUSHER, HeroType.BOMBER, HeroType.HEALER),
-            aiAccuracy = 0.86f,
-            rewardGold = 440,
-            rewardTrophies = 60
-        ),
-        StageDef(
-            number = 9,
-            theme = ArenaTheme.SUNSET_OASIS,
-            wind = -98f,
-            enemyBlueprint = 1,
-            enemyWallTier = 2,
-            enemyHeroLevel = 4,
-            enemySquad = listOf(HeroType.SNIPER, HeroType.CRUSHER, HeroType.TRIFIRE),
-            aiAccuracy = 0.90f,
-            rewardGold = 520,
-            rewardTrophies = 70
-        ),
-        StageDef(
-            number = 10,
-            theme = ArenaTheme.ARABIAN_NIGHT,
-            wind = 108f,
-            enemyBlueprint = 0,
-            enemyWallTier = 2,
-            enemyHeroLevel = 5,
-            enemySquad = listOf(HeroType.CRUSHER, HeroType.HEALER, HeroType.TRIFIRE),
-            aiAccuracy = 0.94f,
-            rewardGold = 680,
-            rewardTrophies = 100
-        )
+    private val themesCycle = arrayOf(
+        ArenaTheme.SUNSET_OASIS,
+        ArenaTheme.COASTAL_FORT,
+        ArenaTheme.GOLDEN_NOON,
+        ArenaTheme.RED_SANDSTORM,
+        ArenaTheme.ARABIAN_NIGHT
     )
 
-    fun getStage(num: Int): StageDef = stages.firstOrNull { it.number == num } ?: stages.first()
+    private val weatherCycle = arrayOf(
+        WeatherEffect.GOLDEN_DUST,
+        WeatherEffect.DESERT_RAIN,
+        WeatherEffect.SANDSTORM,
+        WeatherEffect.VOLCANIC_EMBERS,
+        WeatherEffect.FIREFLIES
+    )
+
+    /**
+     * Generates deterministic campaign definition for any Level (1..50) and Match (1..5).
+     * Every Level 1..50 has its OWN unique visual atmosphere (5 painted worlds x 10 moods/weathers)
+     * AND its OWN unique War Music track (trackId = level).
+     * Match 5 of every Level is the Level Boss Battle!
+     */
+    fun getBattle(levelInput: Int, matchInput: Int): StageDef {
+        val level = levelInput.coerceIn(1, GameStorage.TOTAL_LEVELS)
+        val match = matchInput.coerceIn(1, GameStorage.MATCHES_PER_LEVEL)
+        val isBoss = (match == 5)
+
+        val levelIdx = level - 1
+        // 5 distinct painted worlds x 10 distinct atmospheric moods = 50 unique visual arenas!
+        val theme = themesCycle[levelIdx % themesCycle.size]
+        val moodIndex = (levelIdx / themesCycle.size).coerceIn(0, 9)
+        val mirrorBg = (moodIndex % 2 == 1)
+
+        // Choose thematic weather that varies across levels
+        val weather = when (theme) {
+            ArenaTheme.ARABIAN_NIGHT -> if (moodIndex % 2 == 0) WeatherEffect.FIREFLIES else WeatherEffect.DESERT_RAIN
+            ArenaTheme.RED_SANDSTORM -> if (moodIndex % 2 == 0) WeatherEffect.SANDSTORM else WeatherEffect.VOLCANIC_EMBERS
+            ArenaTheme.COASTAL_FORT -> if (moodIndex % 3 == 0) WeatherEffect.DESERT_RAIN else WeatherEffect.GOLDEN_DUST
+            else -> weatherCycle[(levelIdx + moodIndex) % weatherCycle.size]
+        }
+
+        val rng = Random(level * 1009 + match * 97)
+
+        // Smooth progressive difficulty across 50 levels x 5 matches
+        val progress = ((level - 1) * 5 + (match - 1)) / 249f // 0.0 .. 1.0
+
+        val windMag = if (level == 1 && match <= 2) {
+            0f
+        } else {
+            (16f + progress * 104f) * (if (rng.nextBoolean()) 1f else -1f)
+        }
+
+        val enemyBlueprint = (level + match) % 3
+
+        val enemyWallTier = when {
+            level <= 4 && !isBoss -> 0
+            level <= 14 -> if (isBoss || match >= 4) 1 else 0
+            level <= 26 -> if (isBoss) 2 else 1
+            else -> 2
+        }
+
+        val baseEnemyLvl = (1 + (level - 1) * 14 / 49).coerceIn(1, 15)
+        val enemyHeroLevel = (baseEnemyLvl + if (isBoss) 1 else 0).coerceIn(1, 16)
+
+        val pool = when {
+            level <= 2 -> listOf(HeroType.BOMBER, HeroType.SNIPER)
+            level <= 5 -> listOf(HeroType.BOMBER, HeroType.SNIPER, HeroType.TRIFIRE)
+            level <= 8 -> listOf(HeroType.BOMBER, HeroType.SNIPER, HeroType.TRIFIRE, HeroType.CRUSHER)
+            else -> HeroType.values().toList()
+        }
+        val squad = List(3) { slot ->
+            if (isBoss && slot == 1 && level >= 4) HeroType.HEALER
+            else pool[rng.nextInt(pool.size)]
+        }
+
+        val aiAccuracy = (0.54f + progress * 0.41f + if (isBoss) 0.04f else 0f).coerceIn(0.54f, 0.96f)
+        val rewardGold = (115 + level * 16 + match * 12 + if (isBoss) 95 else 0)
+        val rewardTrophies = 15 + (level / 3) + if (isBoss) 20 else 0
+        val levelClearBonus = if (isBoss) 180 + level * 24 else 0
+
+        return StageDef(
+            level = level,
+            match = match,
+            theme = theme,
+            moodIndex = moodIndex,
+            mirrorBg = mirrorBg,
+            weather = weather,
+            musicTrackId = level,
+            wind = windMag,
+            enemyBlueprint = enemyBlueprint,
+            enemyWallTier = enemyWallTier,
+            enemyHeroLevel = enemyHeroLevel,
+            enemySquad = squad,
+            aiAccuracy = aiAccuracy,
+            rewardGold = rewardGold,
+            rewardTrophies = rewardTrophies,
+            levelClearBonusGold = levelClearBonus
+        )
+    }
 
     private fun blueprintHeights(blueprint: Int): IntArray = when (blueprint) {
-        1 -> intArrayOf(3, 2, 2, 3) // High Minaret: tall sniper & tall front shield
-        2 -> intArrayOf(2, 2, 2, 2) // Wide Bastion: sturdy reinforced low profile
-        else -> intArrayOf(3, 2, 2, 2) // Balanced Keep
+        1 -> intArrayOf(3, 2, 2, 3)
+        2 -> intArrayOf(2, 2, 2, 2)
+        else -> intArrayOf(3, 2, 2, 2)
     }
 
     fun buildCastle(
@@ -150,7 +127,8 @@ object StageCatalog {
         wallTier: Int,
         squad: List<HeroType>,
         heroLevelProvider: (HeroType) -> Int,
-        idStart: Int
+        idStart: Int,
+        bossHpMul: Float = 1f
     ): Pair<MutableList<CastleBlock>, MutableList<HeroUnit>> {
         val blocks = mutableListOf<CastleBlock>()
         val heroes = mutableListOf<HeroUnit>()
@@ -177,7 +155,7 @@ object StageCatalog {
                 } else {
                     baseMat
                 }
-                val maxHp = mat.baseHp * hpBonus
+                val maxHp = mat.baseHp * hpBonus * bossHpMul
                 val isDome = (localCol == 3 && row == colHeight - 1)
                 blocks.add(
                     CastleBlock(
@@ -204,8 +182,8 @@ object StageCatalog {
             val worldCol = if (isPlayer) localCol else (COLS - 1 - localCol)
             val colHeight = heights[localCol]
             val heroType = safeSquad[i]
-            val lvl = heroLevelProvider(heroType).coerceIn(1, 5)
-            val maxHp = heroType.baseHp * (1f + (lvl - 1) * 0.15f)
+            val lvl = heroLevelProvider(heroType).coerceIn(1, 16)
+            val maxHp = heroType.baseHp * (1f + (lvl - 1) * 0.14f) * bossHpMul
             val hx = baseX + worldCol * BLOCK_W + BLOCK_W * 0.5f
             val hy = DECK_Y - colHeight * BLOCK_H - 38f
             heroes.add(

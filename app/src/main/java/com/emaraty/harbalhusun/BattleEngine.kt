@@ -43,7 +43,7 @@ class BattleEngine(
 
     var listener: BattleListener? = null
 
-    var currentStage: StageDef = StageCatalog.getStage(1)
+    var currentStage: StageDef = StageCatalog.getBattle(1, 1)
         private set
 
     var phase: TurnPhase = TurnPhase.DEMO_IDLE
@@ -178,7 +178,7 @@ class BattleEngine(
         paused = false
         finishedEmitted = false
         introProgress = 1f
-        currentStage = StageCatalog.getStage(storage.currentStage)
+        currentStage = StageCatalog.getBattle(storage.currentLevel, storage.currentMatch)
         rebuildFortresses(currentStage)
         phase = TurnPhase.DEMO_IDLE
         demoFireTimer = 1.2f
@@ -186,12 +186,13 @@ class BattleEngine(
         isDraggingAim = false
     }
 
-    fun startBattle(stageNumber: Int) {
+    fun startBattle(level: Int, match: Int) {
         demoMode = false
         paused = false
         finishedEmitted = false
-        currentStage = StageCatalog.getStage(stageNumber)
-        storage.currentStage = currentStage.number
+        currentStage = StageCatalog.getBattle(level, match)
+        storage.currentLevel = currentStage.level
+        storage.currentMatch = currentStage.match
         rebuildFortresses(currentStage)
         introProgress = 0f
         phase = TurnPhase.PLAYER_AIM
@@ -237,7 +238,8 @@ class BattleEngine(
             wallTier = stage.enemyWallTier,
             squad = stage.enemySquad,
             heroLevelProvider = { stage.enemyHeroLevel },
-            idStart = 500
+            idStart = 500,
+            bossHpMul = if (stage.isBoss) 1.18f else 1.0f
         )
         blocks.addAll(pBlocks)
         blocks.addAll(eBlocks)
@@ -1020,17 +1022,23 @@ class BattleEngine(
         var trophiesEarned = 0
         if (victory) {
             sound.playVictory()
-            goldEarned = currentStage.rewardGold
+            goldEarned = currentStage.rewardGold + currentStage.levelClearBonusGold
             trophiesEarned = currentStage.rewardTrophies
             storage.gold += goldEarned
             storage.trophies += trophiesEarned
             storage.wins += 1
-            if (currentStage.number >= storage.unlockedStage && currentStage.number < 10) {
-                storage.unlockedStage = currentStage.number + 1
+            storage.markMatchCompleted(currentStage.level, currentStage.match)
+            // Advance pointer to next match or next level cleanly
+            if (currentStage.match < GameStorage.MATCHES_PER_LEVEL) {
+                storage.currentLevel = currentStage.level
+                storage.currentMatch = currentStage.match + 1
+            } else if (currentStage.level < GameStorage.TOTAL_LEVELS) {
+                storage.currentLevel = currentStage.level + 1
+                storage.currentMatch = 1
             }
         } else {
             sound.playDefeat()
-            goldEarned = (currentStage.rewardGold * 0.25f).toInt().coerceAtLeast(30)
+            goldEarned = (currentStage.rewardGold * 0.25f).toInt().coerceAtLeast(35)
             storage.gold += goldEarned
         }
         listener?.onHudChanged()

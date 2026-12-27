@@ -229,8 +229,32 @@ class GameCanvasView(
         }
     }
 
+    private var cachedMoodIdx: Int = -1
+    private val bgMoodPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+    private fun getBgPaintForMood(moodIndex: Int): Paint {
+        if (cachedMoodIdx == moodIndex) return bgMoodPaint
+        cachedMoodIdx = moodIndex
+        // 10 distinct atmospheric color/lighting grades so every level 1..50 has its own visual identity!
+        val cm: ColorMatrix? = when (moodIndex % 10) {
+            0 -> null // Pure original painted palette
+            1 -> ColorMatrix(floatArrayOf(1.12f,0f,0f,0f,14f, 0f,1.02f,0f,0f,6f, 0f,0f,0.88f,0f,-6f, 0f,0f,0f,1f,0f)) // Golden Dawn
+            2 -> ColorMatrix(floatArrayOf(1.18f,0f,0f,0f,18f, 0f,0.86f,0f,0f,-4f, 0f,0f,0.82f,0f,-8f, 0f,0f,0f,1f,0f)) // Crimson Dusk
+            3 -> ColorMatrix(floatArrayOf(0.86f,0f,0f,0f,-6f, 0f,1.08f,0f,0f,10f, 0f,0f,1.06f,0f,8f, 0f,0f,0f,1f,0f)) // Emerald Oasis
+            4 -> ColorMatrix(floatArrayOf(0.95f,0f,0f,0f,6f, 0f,0.84f,0f,0f,-6f, 0f,0f,1.22f,0f,18f, 0f,0f,0f,1f,0f)) // Royal Violet Twilight
+            5 -> ColorMatrix(floatArrayOf(1.10f,0f,0f,0f,12f, 0f,1.06f,0f,0f,10f, 0f,0f,0.96f,0f,0f, 0f,0f,0f,1f,0f)) // Blazing Sunburst
+            6 -> ColorMatrix(floatArrayOf(1.14f,0f,0f,0f,12f, 0f,0.96f,0f,0f,4f, 0f,0f,0.74f,0f,-14f, 0f,0f,0f,1f,0f)) // Amber Sandstorm
+            7 -> ColorMatrix(floatArrayOf(0.80f,0f,0f,0f,-10f, 0f,0.94f,0f,0f,2f, 0f,0f,1.20f,0f,16f, 0f,0f,0f,1f,0f)) // Moonlit Sapphire
+            8 -> ColorMatrix(floatArrayOf(0.92f,0f,0f,0f,8f, 0f,0.82f,0f,0f,-8f, 0f,0f,0.82f,0f,-8f, 0f,0f,0f,1f,0f)) // Volcanic Ash
+            else -> ColorMatrix(floatArrayOf(1.16f,0f,0f,0f,16f, 0f,1.05f,0f,0f,8f, 0f,0f,1.08f,0f,10f, 0f,0f,0f,1f,0f)) // Imperial Radiance
+        }
+        bgMoodPaint.colorFilter = if (cm != null) ColorMatrixColorFilter(cm) else null
+        return bgMoodPaint
+    }
+
     private fun drawPaintedBackdrop(canvas: Canvas, w: Float, h: Float, theme: ArenaTheme) {
-        val bg = assets.getBackground(theme)
+        val st = engine.currentStage
+        val bg = assets.getBackground(theme, st.mirrorBg)
         val scale = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
         val drawW = bg.width * scale
         val drawH = bg.height * scale
@@ -241,39 +265,93 @@ class GameCanvasView(
 
         srcRect.set(0, 0, bg.width, bg.height)
         rectF.set(left, top, left + drawW, top + drawH)
-        canvas.drawBitmap(bg, srcRect, rectF, bmpPaint)
+        canvas.drawBitmap(bg, srcRect, rectF, getBgPaintForMood(st.moodIndex))
     }
 
     private fun drawAmbientAtmosphere(canvas: Canvas, w: Float, h: Float, theme: ArenaTheme) {
         val t = engine.elapsedTime
+        val weather = engine.currentStage.weather
         val isNight = (theme == ArenaTheme.ARABIAN_NIGHT)
 
-        // Subtle warm golden sunlight beam haze at Sunset/Noon
-        if (!isNight) {
-            val glowX = if (theme == ArenaTheme.SUNSET_OASIS) w * 0.36f else w * 0.65f
-            val glowY = h * 0.32f
+        if (!isNight && weather != WeatherEffect.DESERT_RAIN) {
+            val glowX = if (engine.currentStage.mirrorBg) w * 0.66f else w * 0.36f
+            val glowY = h * 0.30f
+            val beamColor = when (weather) {
+                WeatherEffect.VOLCANIC_EMBERS -> 0x2AFF5722
+                WeatherEffect.SANDSTORM -> 0x2CE67E22
+                else -> 0x26FFE082
+            }
             paint.shader = RadialGradient(
-                glowX, glowY, w * 0.42f,
-                0x28FFE082, 0x00FFE082, Shader.TileMode.CLAMP
+                glowX, glowY, w * 0.44f,
+                beamColor, 0x00FFE082, Shader.TileMode.CLAMP
             )
-            canvas.drawCircle(glowX, glowY, w * 0.42f, paint)
+            canvas.drawCircle(glowX, glowY, w * 0.44f, paint)
             paint.shader = null
         }
 
-        // Floating golden desert dust motes / luminous turquoise-gold fireflies at night
-        for (m in ambientMotes) {
-            val driftX = ((m[0] * w + t * (12f + engine.currentStage.wind * 0.25f) + sin(t + m[3]) * 18f) % w + w) % w
-            val driftY = m[1] * h + cos(t * 0.9f + m[3]) * 14f
-            val pulse = 0.45f + 0.55f * sin(t * 2.4f + m[3])
-            val rad = m[2] * worldScale.coerceAtLeast(0.7f)
-            if (isNight) {
-                paint.color = Color.argb((pulse * 110).toInt(), 110, 231, 183)
-                canvas.drawCircle(driftX, driftY, rad * 2.3f, paint)
-                paint.color = Color.argb((pulse * 230).toInt(), 255, 245, 190)
-                canvas.drawCircle(driftX, driftY, rad, paint)
-            } else {
-                paint.color = Color.argb((pulse * 125).toInt(), 255, 236, 175)
-                canvas.drawCircle(driftX, driftY, rad, paint)
+        when (weather) {
+            WeatherEffect.DESERT_RAIN -> {
+                // Slanted dramatic desert storm rain + occasional distant lightning flash!
+                strokePaint.color = 0x77CBE8FF
+                strokePaint.strokeWidth = 2.2f
+                val windDir = if (engine.currentStage.wind >= 0) 1f else -1f
+                for (i in 0 until 26) {
+                    val rx = (((i * 97f + t * (210f * windDir)) % w) + w) % w
+                    val ry = ((i * 73f + t * 620f) % h)
+                    canvas.drawLine(rx, ry, rx + 14f * windDir, ry + 32f, strokePaint)
+                }
+                val flashWave = sin(t * 0.85f) * sin(t * 7.3f)
+                if (flashWave > 0.965f) {
+                    paint.color = 0x28E0F2FE
+                    canvas.drawRect(0f, 0f, w, h, paint)
+                }
+            }
+            WeatherEffect.VOLCANIC_EMBERS -> {
+                // Rising glowing volcanic embers & heat sparks
+                for (m in ambientMotes) {
+                    val ex = ((m[0] * w + sin(t * 1.8f + m[3]) * 36f + t * engine.currentStage.wind * 0.3f) % w + w) % w
+                    val ey = (((m[1] * h - t * 55f) % h) + h) % h
+                    val pulse = 0.55f + 0.45f * sin(t * 5f + m[3])
+                    val rad = m[2] * worldScale.coerceAtLeast(0.75f)
+                    paint.color = Color.argb((pulse * 120).toInt(), 255, 87, 34)
+                    canvas.drawCircle(ex, ey, rad * 2.2f, paint)
+                    paint.color = Color.argb((pulse * 240).toInt(), 255, 224, 102)
+                    canvas.drawCircle(ex, ey, rad, paint)
+                }
+            }
+            WeatherEffect.SANDSTORM -> {
+                // Swirling sandy haze & blowing golden sand grains
+                paint.color = 0x1AE89C4B
+                canvas.drawRect(0f, 0f, w, h, paint)
+                val dir = if (engine.currentStage.wind >= 0) 1f else -1f
+                for (m in ambientMotes) {
+                    val sx = (((m[0] * w + t * 240f * dir) % w) + w) % w
+                    val sy = m[1] * h + sin(t * 3.5f + m[3]) * 20f
+                    paint.color = 0xAAFFE4B5.toInt()
+                    canvas.drawCircle(sx, sy, m[2] * 0.9f, paint)
+                }
+            }
+            WeatherEffect.FIREFLIES -> {
+                for (m in ambientMotes) {
+                    val fx = ((m[0] * w + t * 14f + sin(t + m[3]) * 22f) % w + w) % w
+                    val fy = m[1] * h + cos(t * 0.9f + m[3]) * 16f
+                    val pulse = 0.45f + 0.55f * sin(t * 2.6f + m[3])
+                    val rad = m[2] * worldScale.coerceAtLeast(0.7f)
+                    paint.color = Color.argb((pulse * 115).toInt(), 110, 231, 183)
+                    canvas.drawCircle(fx, fy, rad * 2.4f, paint)
+                    paint.color = Color.argb((pulse * 235).toInt(), 255, 245, 190)
+                    canvas.drawCircle(fx, fy, rad, paint)
+                }
+            }
+            WeatherEffect.GOLDEN_DUST -> {
+                for (m in ambientMotes) {
+                    val driftX = ((m[0] * w + t * (12f + engine.currentStage.wind * 0.25f) + sin(t + m[3]) * 18f) % w + w) % w
+                    val driftY = m[1] * h + cos(t * 0.9f + m[3]) * 14f
+                    val pulse = 0.45f + 0.55f * sin(t * 2.4f + m[3])
+                    val rad = m[2] * worldScale.coerceAtLeast(0.7f)
+                    paint.color = Color.argb((pulse * 135).toInt(), 255, 236, 175)
+                    canvas.drawCircle(driftX, driftY, rad, paint)
+                }
             }
         }
     }
