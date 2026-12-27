@@ -58,6 +58,7 @@ class BattleEngine(
     val projectiles = mutableListOf<Projectile>()
     val particles = mutableListOf<Particle>()
     val shockwaves = mutableListOf<Shockwave>()
+    val explosions = mutableListOf<ExplosionSprite>()
     val floatingTexts = mutableListOf<FloatingText>()
 
     var activePlayerHeroId: Int = -1
@@ -76,7 +77,7 @@ class BattleEngine(
     var aimPowerPct: Int = 65
         private set
 
-    // Mounted Siege Cannon states (for crisp visual feedback)
+    // Mounted Siege Cannon states & elastic fortress impact wobble
     var playerCannonAngleDeg: Float = -35f
         private set
     var enemyCannonAngleDeg: Float = -35f
@@ -85,6 +86,21 @@ class BattleEngine(
         private set
     var enemyCannonRecoil: Float = 0f
         private set
+    var playerCastleWobble: Float = 0f
+        private set
+    var enemyCastleWobble: Float = 0f
+        private set
+
+    // Dynamic cinematic impact camera zoom (subtle 1.0 -> 1.08 on heavy impact)
+    var cameraZoom: Float = 1f
+        private set
+    var targetCameraZoom: Float = 1f
+        private set
+    var cameraFocusX: Float = StageCatalog.WORLD_W * 0.5f
+        private set
+    var targetCameraFocusX: Float = StageCatalog.WORLD_W * 0.5f
+        private set
+    private var cameraHoldTimer: Float = 0f
 
     // Rolling entrance animation (0 = offscreen, 1 = arrived at battle positions)
     var introProgress: Float = 1f
@@ -107,6 +123,15 @@ class BattleEngine(
 
     val playerHeroes: List<HeroUnit> get() = heroes.filter { it.isPlayer }
     val enemyHeroes: List<HeroUnit> get() = heroes.filter { !it.isPlayer }
+
+    fun getPlayerVictoryStars(): Int {
+        val aliveCount = heroes.count { it.isPlayer && it.alive }
+        return when {
+            aliveCount >= 3 -> 3
+            aliveCount == 2 -> 2
+            else -> 1
+        }
+    }
 
     fun getPlayerCastleHpFraction(): Float {
         val hMax = heroes.filter { it.isPlayer }.sumOf { it.maxHp.toDouble() }.toFloat()
@@ -185,10 +210,18 @@ class BattleEngine(
         projectiles.clear()
         particles.clear()
         shockwaves.clear()
+        explosions.clear()
         floatingTexts.clear()
         shakeTimer = 0f
         shakeIntensity = 0f
         hitStopTimer = 0f
+        playerCastleWobble = 0f
+        enemyCastleWobble = 0f
+        cameraZoom = 1f
+        targetCameraZoom = 1f
+        cameraFocusX = StageCatalog.WORLD_W * 0.5f
+        targetCameraFocusX = StageCatalog.WORLD_W * 0.5f
+        cameraHoldTimer = 0f
 
         val (pBlocks, pHeroes) = StageCatalog.buildCastle(
             isPlayer = true,
@@ -552,6 +585,18 @@ class BattleEngine(
 
         if (playerCannonRecoil > 0f) playerCannonRecoil = (playerCannonRecoil - dt * 4.5f).coerceAtLeast(0f)
         if (enemyCannonRecoil > 0f) enemyCannonRecoil = (enemyCannonRecoil - dt * 4.5f).coerceAtLeast(0f)
+        if (playerCastleWobble > 0f) playerCastleWobble = (playerCastleWobble - dt * 2.8f).coerceAtLeast(0f)
+        if (enemyCastleWobble > 0f) enemyCastleWobble = (enemyCastleWobble - dt * 2.8f).coerceAtLeast(0f)
+
+        // Smooth cinematic impact camera zoom & pan
+        if (cameraHoldTimer > 0f) {
+            cameraHoldTimer = (cameraHoldTimer - dt).coerceAtLeast(0f)
+        } else {
+            targetCameraZoom = 1f
+            targetCameraFocusX = StageCatalog.WORLD_W * 0.5f
+        }
+        cameraZoom += (targetCameraZoom - cameraZoom) * (dt * 6f).coerceAtMost(1f)
+        cameraFocusX += (targetCameraFocusX - cameraFocusX) * (dt * 6f).coerceAtMost(1f)
 
         // Micro hit-stop freeze for meaty impact feel
         if (hitStopTimer > 0f) {
@@ -568,12 +613,29 @@ class BattleEngine(
         }
         for (b in blocks) {
             if (b.flashTimer > 0f) b.flashTimer = (b.flashTimer - dt).coerceAtLeast(0f)
+            // Rising smoke wisps from heavily damaged blocks
+            if (b.alive && b.hp < b.maxHp * 0.45f && Random.nextFloat() < dt * 2.4f) {
+                particles.add(
+                    Particle(
+                        x = b.centerX + (Random.nextFloat() - 0.5f) * b.w * 0.5f,
+                        y = b.y + 10f,
+                        vx = currentStage.wind * 0.25f + (Random.nextFloat() - 0.5f) * 20f,
+                        vy = -38f - Random.nextFloat() * 30f,
+                        size = 10f + Random.nextFloat() * 9f,
+                        color = 0xFF334155.toInt(),
+                        life = 0.75f,
+                        maxLife = 0.75f,
+                        gravity = -25f
+                    )
+                )
+            }
         }
 
         updateProjectiles(dt)
         updateStructureGravity(dt)
         updateParticles(dt)
         updateShockwaves(dt)
+        updateExplosions(dt)
         updateFloatingTexts(dt)
 
         if (demoMode) {
@@ -755,6 +817,28 @@ class BattleEngine(
         }
         shockwaves.add(Shockwave(p.x, p.y, p.splashRadius * 1.15f, expColor, 0.38f, 0.38f))
         shockwaves.add(Shockwave(p.x, p.y, p.splashRadius * 0.65f, 0xFFFFF1B8.toInt(), 0.24f, 0.24f))
+        explosions.add(
+            ExplosionSprite(
+                x = p.x,
+                y = p.y,
+                maxSize = if (isHeavy) 210f else 155f,
+                rotation = Random.nextFloat() * 360f,
+                life = 0.44f,
+                maxLife = 0.44f
+            )
+        )
+        if (directBlock != null || directHero != null) {
+            if (p.isPlayer) {
+                enemyCastleWobble = if (isHeavy) 1.0f else 0.65f
+            } else {
+                playerCastleWobble = if (isHeavy) 1.0f else 0.65f
+            }
+            if (!demoMode) {
+                targetCameraZoom = if (isHeavy) 1.085f else 1.05f
+                targetCameraFocusX = p.x.coerceIn(420f, StageCatalog.WORLD_W - 420f)
+                cameraHoldTimer = 0.55f
+            }
+        }
         spawnExplosionParticles(p.x, p.y, expColor, if (isHeavy) 32 else 22)
 
         var totalBlockDmg = 0f
@@ -1157,6 +1241,15 @@ class BattleEngine(
             val sw = it.next()
             sw.life -= dt
             if (sw.life <= 0f) it.remove()
+        }
+    }
+
+    private fun updateExplosions(dt: Float) {
+        val it = explosions.iterator()
+        while (it.hasNext()) {
+            val ex = it.next()
+            ex.life -= dt
+            if (ex.life <= 0f) it.remove()
         }
     }
 

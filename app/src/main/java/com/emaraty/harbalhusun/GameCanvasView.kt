@@ -8,8 +8,10 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -22,11 +24,16 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Full-bleed 60 FPS AAA sprite-rendered battlefield view.
- * Renders hand-painted Arabian desert backdrops, rolling gilded siege wagons,
- * textured fortress blocks & domes, illustrated Arabian warriors, animated brass cannons,
- * shockwaves, and unmistakable trajectory + impact reticle aiming.
- * Adapts cleanly to both wide phones (21:9) and Samsung Galaxy Z Fold inner screens (~5:4).
+ * Full-bleed 60 FPS AAA sprite-rendered battlefield view (v3.0).
+ * Features:
+ * - Hand-painted panoramic Arabian desert arenas
+ * - Rolling gilded-ram siege wagons with elastic hit wobble & contact shadows
+ * - Hand-painted castle blocks, turquoise-gold crescent dome, & warm night lantern glows
+ * - 5 illustrated Arabian warriors with breathing bob, recoil squash/stretch, & spotlight
+ * - Animated rotating brass cannons + painted projectiles (bomb, molten boulder, comet fireball)
+ * - Expanding hand-painted cartoon explosion cloud bursts + shockwaves + debris + smoke
+ * - Subtle cinematic impact camera zoom + drifting desert dust motes / fireflies
+ * - 100% foldable-safe dynamic viewport (21:9 phones AND Samsung Galaxy Z Fold inner displays)
  */
 class GameCanvasView(
     context: Context,
@@ -35,12 +42,13 @@ class GameCanvasView(
 ) : View(context) {
 
     private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val alphaBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val flashBmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
         val cm = ColorMatrix(
             floatArrayOf(
-                1.4f, 0f, 0f, 0f, 110f,
-                0f, 1.4f, 0f, 0f, 110f,
-                0f, 0f, 1.4f, 0f, 110f,
+                1.45f, 0f, 0f, 0f, 115f,
+                0f, 1.45f, 0f, 0f, 115f,
+                0f, 0f, 1.45f, 0f, 115f,
                 0f, 0f, 0f, 1f, 0f
             )
         )
@@ -59,7 +67,7 @@ class GameCanvasView(
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
         style = Paint.Style.STROKE
-        strokeWidth = 6f
+        strokeWidth = 7f
         color = 0xEE120A04.toInt()
     }
     private val path = Path()
@@ -69,12 +77,21 @@ class GameCanvasView(
     private var lastFrameMs: Long = SystemClock.uptimeMillis()
     private var running: Boolean = true
 
-    // Dynamic viewport transform (world 1600x900 -> screen pixels)
     private var worldScale: Float = 1f
     private var offsetX: Float = 0f
     private var offsetY: Float = 0f
     private var cachedW: Int = -1
     private var cachedH: Int = -1
+
+    // Ambient living desert particles (golden dust motes / glowing fireflies at night)
+    private val ambientMotes = Array(26) { i ->
+        FloatArray(4).apply {
+            this[0] = ((i * 97 + 31) % 100) / 100f // x frac
+            this[1] = 0.15f + ((i * 53 + 17) % 72) / 100f // y frac
+            this[2] = 2.2f + (i % 4) * 1.3f // radius
+            this[3] = i * 0.85f // phase
+        }
+    }
 
     fun resumeLoop() {
         running = true
@@ -97,10 +114,8 @@ class GameCanvasView(
         cachedH = h
         val wf = w.toFloat()
         val hf = h.toFloat()
-        // Guarantees BOTH fortresses + upper artillery arc fit cleanly on both 21:9 phones AND Z Fold ~5:4 inner screens
         worldScale = min(wf / 1560f, hf / 860f)
         offsetX = (wf - StageCatalog.WORLD_W * worldScale) * 0.5f
-
         val aspect = wf / hf
         val desiredGroundScreenY = if (aspect < 1.55f) hf * 0.80f else hf * 0.84f
         offsetY = desiredGroundScreenY - StageCatalog.GROUND_Y * worldScale
@@ -144,10 +159,13 @@ class GameCanvasView(
                 recomputeViewport(w, h)
             }
 
-            // 1. Full-bleed hand-painted Arabian Desert Arena Background (zero black bars on Z Fold!)
+            // 1. Full-bleed hand-painted Arabian Desert Arena Background
             drawPaintedBackdrop(canvas, w.toFloat(), h.toFloat(), engine.currentStage.theme)
 
-            // 2. World-space battlefield with shake
+            // 2. Ambient atmospheric motes / sunbeams / night fireflies
+            drawAmbientAtmosphere(canvas, w.toFloat(), h.toFloat(), engine.currentStage.theme)
+
+            // 3. World-space battlefield with subtle cinematic camera zoom + shake
             canvas.save()
             var shakeX = 0f
             var shakeY = 0f
@@ -156,27 +174,39 @@ class GameCanvasView(
                 shakeX = sin(engine.elapsedTime * 82f) * mag
                 shakeY = cos(engine.elapsedTime * 68f) * mag
             }
+
+            val z = engine.cameraZoom
+            val pivotScreenX = offsetX + engine.cameraFocusX * worldScale
+            val pivotScreenY = offsetY + (StageCatalog.GROUND_Y - 180f) * worldScale
+            if (abs(z - 1f) > 0.002f) {
+                canvas.scale(z, z, pivotScreenX, pivotScreenY)
+            }
+
             canvas.translate(offsetX + shakeX * worldScale, offsetY + shakeY * worldScale)
             canvas.scale(worldScale, worldScale)
 
             drawWindDustStreaks(canvas)
 
-            // Smooth rolling entrance offset (eases out cleanly into place)
+            // Smooth rolling entrance offset
             val easeInv = 1f - engine.introProgress
             val slideDist = easeInv * easeInv * 360f
 
-            // Player side fortress (slides in from left)
+            // Player side fortress (slides in from left + elastic hit wobble)
             canvas.save()
+            val pWobbleAngle = sin(engine.elapsedTime * 42f) * engine.playerCastleWobble * 2.6f
             canvas.translate(-slideDist, 0f)
+            canvas.rotate(pWobbleAngle, StageCatalog.PLAYER_BASE_X + 164f, StageCatalog.GROUND_Y)
             drawSiegeWagon(canvas, isPlayer = true)
             drawBlocks(canvas, isPlayer = true)
             drawMountedCannon(canvas, isPlayer = true)
             drawHeroes(canvas, isPlayer = true)
             canvas.restore()
 
-            // Enemy side fortress (slides in from right)
+            // Enemy side fortress (slides in from right + elastic hit wobble)
             canvas.save()
+            val eWobbleAngle = sin(engine.elapsedTime * 42f) * engine.enemyCastleWobble * 2.6f
             canvas.translate(slideDist, 0f)
+            canvas.rotate(eWobbleAngle, StageCatalog.ENEMY_BASE_X + 164f, StageCatalog.GROUND_Y)
             drawSiegeWagon(canvas, isPlayer = false)
             drawBlocks(canvas, isPlayer = false)
             drawMountedCannon(canvas, isPlayer = false)
@@ -186,6 +216,7 @@ class GameCanvasView(
             drawAimTrajectoryAndReticle(canvas)
             drawProjectiles(canvas)
             drawShockwaves(canvas)
+            drawPaintedExplosions(canvas)
             drawParticles(canvas)
             drawFloatingTexts(canvas)
 
@@ -200,27 +231,51 @@ class GameCanvasView(
 
     private fun drawPaintedBackdrop(canvas: Canvas, w: Float, h: Float, theme: ArenaTheme) {
         val bg = assets.getBackground(theme)
-        // Center-crop scale so the painted arena fills the entire screen cleanly with NO black bars
         val scale = maxOf(w / bg.width.toFloat(), h / bg.height.toFloat())
         val drawW = bg.width * scale
         val drawH = bg.height * scale
         val left = (w - drawW) * 0.5f
-        // Align the painted sandy ground line smoothly with our world GROUND_Y!
         val groundScreenY = offsetY + StageCatalog.GROUND_Y * worldScale
-        val paintedGroundRatio = 0.84f
-        val idealTop = groundScreenY - drawH * paintedGroundRatio
+        val idealTop = groundScreenY - drawH * 0.84f
         val top = idealTop.coerceIn(h - drawH, 0f)
 
         srcRect.set(0, 0, bg.width, bg.height)
         rectF.set(left, top, left + drawW, top + drawH)
         canvas.drawBitmap(bg, srcRect, rectF, bmpPaint)
+    }
 
-        // Subtle atmospheric depth vignette so foreground castles pop crisply
-        paint.color = when (theme) {
-            ArenaTheme.ARABIAN_NIGHT -> 0x1F050818
-            else -> 0x142A1205
+    private fun drawAmbientAtmosphere(canvas: Canvas, w: Float, h: Float, theme: ArenaTheme) {
+        val t = engine.elapsedTime
+        val isNight = (theme == ArenaTheme.ARABIAN_NIGHT)
+
+        // Subtle warm golden sunlight beam haze at Sunset/Noon
+        if (!isNight) {
+            val glowX = if (theme == ArenaTheme.SUNSET_OASIS) w * 0.36f else w * 0.65f
+            val glowY = h * 0.32f
+            paint.shader = RadialGradient(
+                glowX, glowY, w * 0.42f,
+                0x28FFE082, 0x00FFE082, Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(glowX, glowY, w * 0.42f, paint)
+            paint.shader = null
         }
-        canvas.drawRect(0f, 0f, w, h, paint)
+
+        // Floating golden desert dust motes / luminous turquoise-gold fireflies at night
+        for (m in ambientMotes) {
+            val driftX = ((m[0] * w + t * (12f + engine.currentStage.wind * 0.25f) + sin(t + m[3]) * 18f) % w + w) % w
+            val driftY = m[1] * h + cos(t * 0.9f + m[3]) * 14f
+            val pulse = 0.45f + 0.55f * sin(t * 2.4f + m[3])
+            val rad = m[2] * worldScale.coerceAtLeast(0.7f)
+            if (isNight) {
+                paint.color = Color.argb((pulse * 110).toInt(), 110, 231, 183)
+                canvas.drawCircle(driftX, driftY, rad * 2.3f, paint)
+                paint.color = Color.argb((pulse * 230).toInt(), 255, 245, 190)
+                canvas.drawCircle(driftX, driftY, rad, paint)
+            } else {
+                paint.color = Color.argb((pulse * 125).toInt(), 255, 236, 175)
+                canvas.drawCircle(driftX, driftY, rad, paint)
+            }
+        }
     }
 
     private fun drawWindDustStreaks(canvas: Canvas) {
@@ -241,14 +296,13 @@ class GameCanvasView(
 
     private fun drawSiegeWagon(canvas: Canvas, isPlayer: Boolean) {
         val baseX = if (isPlayer) StageCatalog.PLAYER_BASE_X else StageCatalog.ENEMY_BASE_X
-        val totalW = StageCatalog.COLS * StageCatalog.BLOCK_W // 328f
+        val totalW = StageCatalog.COLS * StageCatalog.BLOCK_W
 
-        // Soft desert shadow beneath rolling siege wagon
-        paint.color = 0x701A0E06
-        rectF.set(baseX - 38f, StageCatalog.GROUND_Y - 12f, baseX + totalW + 46f, StageCatalog.GROUND_Y + 20f)
+        // Ground contact shadow beneath rolling siege wagon
+        paint.color = 0x85160A04.toInt()
+        rectF.set(baseX - 42f, StageCatalog.GROUND_Y - 12f, baseX + totalW + 50f, StageCatalog.GROUND_Y + 24f)
         canvas.drawOval(rectF, paint)
 
-        // Draw hand-painted Arabian gilded-ram rolling siege wagon!
         val wagon = if (isPlayer) assets.wagonRight else assets.wagonLeft
         val wagonTop = StageCatalog.DECK_Y - 22f
         val wagonBot = StageCatalog.GROUND_Y + 8f
@@ -262,45 +316,60 @@ class GameCanvasView(
 
         // Waving team banner pole behind fortress
         val poleX = if (isPlayer) baseX - 18f else baseX + totalW + 18f
-        val poleTopY = StageCatalog.DECK_Y - 145f
+        val poleTopY = StageCatalog.DECK_Y - 155f
         strokePaint.color = 0xFFE8C166.toInt()
         strokePaint.strokeWidth = 5f
         canvas.drawLine(poleX, StageCatalog.DECK_Y - 8f, poleX, poleTopY, strokePaint)
         paint.color = 0xFFFFD166.toInt()
-        canvas.drawCircle(poleX, poleTopY, 6.5f, paint)
+        canvas.drawCircle(poleX, poleTopY, 7f, paint)
 
         val flagDir = if (isPlayer) -1f else 1f
-        val wave = sin(engine.elapsedTime * 5.6f + if (isPlayer) 0f else 2f) * 7f
-        paint.color = if (isPlayer) 0xFF10B981.toInt() else 0xFFEF4444.toInt()
+        val wave = sin(engine.elapsedTime * 5.8f + if (isPlayer) 0f else 2f) * 7.5f
+        paint.color = if (isPlayer) 0xFF10B981.toInt() else 0xFFDC2626.toInt()
         path.reset()
         path.moveTo(poleX, poleTopY + 6f)
-        path.quadTo(poleX + flagDir * 28f, poleTopY + 3f + wave, poleX + flagDir * 58f, poleTopY + 16f + wave)
-        path.lineTo(poleX + flagDir * 44f, poleTopY + 28f + wave * 0.6f)
-        path.lineTo(poleX + flagDir * 58f, poleTopY + 40f + wave)
-        path.quadTo(poleX + flagDir * 28f, poleTopY + 38f, poleX, poleTopY + 40f)
+        path.quadTo(poleX + flagDir * 30f, poleTopY + 2f + wave, poleX + flagDir * 62f, poleTopY + 17f + wave)
+        path.lineTo(poleX + flagDir * 46f, poleTopY + 29f + wave * 0.6f)
+        path.lineTo(poleX + flagDir * 62f, poleTopY + 42f + wave)
+        path.quadTo(poleX + flagDir * 30f, poleTopY + 40f, poleX, poleTopY + 42f)
         path.close()
         canvas.drawPath(path, paint)
-        strokePaint.color = 0xFFFFE066.toInt()
-        strokePaint.strokeWidth = 2f
+        strokePaint.color = 0xFFFFE57F.toInt()
+        strokePaint.strokeWidth = 2.2f
         canvas.drawPath(path, strokePaint)
     }
 
     private fun drawBlocks(canvas: Canvas, isPlayer: Boolean) {
+        val isNight = (engine.currentStage.theme == ArenaTheme.ARABIAN_NIGHT)
         for (b in engine.blocks) {
             if (!b.alive || b.isPlayer != isPlayer) continue
             val hpRatio = (b.hp / b.maxHp).coerceIn(0f, 1f)
             val bmp = assets.getBlock(b.material)
             val p = if (b.flashTimer > 0f) flashBmpPaint else bmpPaint
 
-            // Slight overlap (2px) so castle masonry looks solidly interlocked
+            // Subtle drop shadow grounding each block
+            paint.color = 0x44000000
+            canvas.drawRect(b.x + 2f, b.y + b.h - 4f, b.x + b.w - 2f, b.y + b.h + 4f, paint)
+
             srcRect.set(0, 0, bmp.width, bmp.height)
             rectF.set(b.x - 2f, b.y - 3f, b.x + b.w + 2f, b.y + b.h + 2f)
             canvas.drawBitmap(bmp, srcRect, rectF, p)
 
-            // Painted turquoise & gold Arabian crescent dome on front parapet
+            // Warm flickering lantern glow inside sandstone arch windows at night!
+            if (isNight && b.material == BlockMaterial.STONE) {
+                val flick = 0.78f + 0.22f * sin(engine.elapsedTime * 7f + b.id)
+                paint.shader = RadialGradient(
+                    b.centerX, b.centerY + 4f, 36f,
+                    Color.argb((flick * 125).toInt(), 255, 200, 75),
+                    0x00FFC84B, Shader.TileMode.CLAMP
+                )
+                canvas.drawCircle(b.centerX, b.centerY + 4f, 36f, paint)
+                paint.shader = null
+            }
+
             if (b.isRoofDome) {
                 val dome = assets.roofDome
-                val domeW = b.w * 1.12f
+                val domeW = b.w * 1.14f
                 val domeH = domeW * (dome.height.toFloat() / dome.width.toFloat())
                 srcRect.set(0, 0, dome.width, dome.height)
                 rectF.set(
@@ -312,21 +381,20 @@ class GameCanvasView(
                 canvas.drawBitmap(dome, srcRect, rectF, p)
             }
 
-            // Crisp progressive battle damage cracks when weakened
+            // Battle-damage cracks + scorch embers on weakened blocks
             if (hpRatio < 0.72f) {
                 strokePaint.color = 0xEE180D05.toInt()
                 strokePaint.strokeWidth = 3.2f
                 canvas.drawLine(b.x + 14f, b.y + 12f, b.centerX + 2f, b.centerY + 4f, strokePaint)
                 canvas.drawLine(b.centerX + 2f, b.centerY + 4f, b.x + b.w - 16f, b.y + b.h - 16f, strokePaint)
             }
-            if (hpRatio < 0.40f) {
+            if (hpRatio < 0.42f) {
                 strokePaint.color = 0xFF0F0602.toInt()
                 strokePaint.strokeWidth = 3.8f
                 canvas.drawLine(b.x + b.w - 14f, b.y + 14f, b.centerX - 4f, b.centerY + 2f, strokePaint)
                 canvas.drawLine(b.centerX - 4f, b.centerY + 2f, b.x + 12f, b.y + b.h - 12f, strokePaint)
-                // Smoke embers on nearly broken blocks
-                paint.color = 0x55FF4500
-                canvas.drawRect(b.x + 4f, b.y + 4f, b.x + b.w - 4f, b.y + b.h - 4f, paint)
+                paint.color = 0x48FF3D00
+                canvas.drawRect(b.x + 3f, b.y + 3f, b.x + b.w - 3f, b.y + b.h - 3f, paint)
             }
         }
     }
@@ -337,13 +405,17 @@ class GameCanvasView(
         val angleDeg = if (isPlayer) engine.playerCannonAngleDeg else -engine.enemyCannonAngleDeg
         val cannonBmp = if (isPlayer) assets.cannonRight else assets.cannonLeft
 
+        // Contact shadow under cannon
+        paint.color = 0x66000000
+        canvas.drawOval(cx - 34f, cy + 16f, cx + 34f, cy + 30f, paint)
+
         canvas.save()
-        val kickX = (if (isPlayer) -1f else 1f) * recoil * 14f
+        val kickX = (if (isPlayer) -1f else 1f) * recoil * 15f
         canvas.translate(cx + kickX, cy)
         val rot = (angleDeg + (if (isPlayer) 26f else -26f)).coerceIn(-38f, 38f)
         canvas.rotate(rot * 0.55f)
 
-        val cw = 94f
+        val cw = 98f
         val ch = cw * (cannonBmp.height.toFloat() / cannonBmp.width.toFloat())
         srcRect.set(0, 0, cannonBmp.width, cannonBmp.height)
         rectF.set(-cw * 0.5f, -ch * 0.55f, cw * 0.5f, ch * 0.45f)
@@ -358,40 +430,42 @@ class GameCanvasView(
 
         for (h in engine.heroes) {
             if (!h.alive || h.isPlayer != isPlayer) continue
-            val bob = sin(h.animPhase) * 3.0f
+            val bob = sin(h.animPhase) * 3.2f
             val cx = h.x
             val cy = h.y + bob
 
-            // Selection spotlight & bouncing golden pointer above active player hero
+            // Grounding contact shadow beneath hero's boots
+            paint.color = 0x77120904
+            canvas.drawOval(cx - 32f, h.y + h.radius - 7f, cx + 32f, h.y + h.radius + 9f, paint)
+
+            // Active player hero golden selection aura & pointer
             if (h.id == activePlayerId) {
                 val pulse = 1f + 0.12f * sin(engine.elapsedTime * 6.5f)
-                paint.color = 0x44FFD166
-                canvas.drawOval(cx - 40f * pulse, cy + 26f, cx + 40f * pulse, cy + 44f, paint)
-                strokePaint.color = 0xFFFFE066.toInt()
-                strokePaint.strokeWidth = 3.8f
-                canvas.drawOval(cx - 40f * pulse, cy + 26f, cx + 40f * pulse, cy + 44f, strokePaint)
+                paint.color = 0x55FFD166
+                canvas.drawOval(cx - 42f * pulse, h.y + h.radius - 10f, cx + 42f * pulse, h.y + h.radius + 10f, paint)
+                strokePaint.color = 0xFFFFE57F.toInt()
+                strokePaint.strokeWidth = 4f
+                canvas.drawOval(cx - 42f * pulse, h.y + h.radius - 10f, cx + 42f * pulse, h.y + h.radius + 10f, strokePaint)
 
-                // Golden chevron arrow overhead
-                val ay = cy - 66f + sin(engine.elapsedTime * 7.5f) * 5f
-                paint.color = 0xFFFFE066.toInt()
+                val ay = cy - 70f + sin(engine.elapsedTime * 7.5f) * 5f
+                paint.color = 0xFFFFE57F.toInt()
                 path.reset()
-                path.moveTo(cx - 13f, ay - 12f)
-                path.lineTo(cx + 13f, ay - 12f)
+                path.moveTo(cx - 14f, ay - 13f)
+                path.lineTo(cx + 14f, ay - 13f)
                 path.lineTo(cx, ay + 4f)
                 path.close()
                 canvas.drawPath(path, paint)
                 strokePaint.color = 0xFF7C2D12.toInt()
-                strokePaint.strokeWidth = 2.5f
+                strokePaint.strokeWidth = 2.6f
                 canvas.drawPath(path, strokePaint)
             }
 
-            // Draw hand-painted stylized Arabian Hero sprite with squash/stretch recoil!
             val bmp = assets.getHero(h.type, facingRight = h.isPlayer)
             val p = if (h.flashTimer > 0f) flashBmpPaint else bmpPaint
 
             val recoilScaleX = 1f + h.recoilTimer * 0.45f
             val recoilScaleY = 1f - h.recoilTimer * 0.30f
-            val spriteH = 92f * recoilScaleY
+            val spriteH = 96f * recoilScaleY
             val spriteW = spriteH * (bmp.width.toFloat() / bmp.height.toFloat()) * recoilScaleX
 
             srcRect.set(0, 0, bmp.width, bmp.height)
@@ -404,10 +478,10 @@ class GameCanvasView(
             canvas.drawBitmap(bmp, srcRect, rectF, p)
 
             // Crisp Framed HP Bar above hero
-            val barW = 66f
-            val barH = 9f
+            val barW = 68f
+            val barH = 9.5f
             val bx = cx - barW * 0.5f
-            val by = cy - 52f
+            val by = cy - 56f
             paint.color = 0xDD0F172A.toInt()
             rectF.set(bx - 2f, by - 2f, bx + barW + 2f, by + barH + 2f)
             canvas.drawRoundRect(rectF, 5f, 5f, paint)
@@ -430,121 +504,148 @@ class GameCanvasView(
         val (pts, impact) = engine.getAimTrajectoryPreview()
         if (pts.isEmpty()) return
 
-        // Tactile drag ring indicator
         strokePaint.color = 0x99FFFBEB.toInt()
-        strokePaint.strokeWidth = 3f
+        strokePaint.strokeWidth = 3.2f
         canvas.drawCircle(engine.aimStartX, engine.aimStartY, 26f, strokePaint)
         canvas.drawLine(engine.aimStartX, engine.aimStartY, engine.aimCurrentX, engine.aimCurrentY, strokePaint)
         paint.color = 0xFFFFD166.toInt()
         canvas.drawCircle(engine.aimCurrentX, engine.aimCurrentY, 12f, paint)
 
-        // Bright, unmistakable luminous golden trajectory arc across the sky!
         val total = pts.size
         for (i in 0 until total) {
             val (px, py) = pts[i]
             val frac = 1f - (i.toFloat() / total.toFloat()) * 0.55f
-            val rad = 5.5f + frac * 5.0f
-            // Dark outline so dots stay super crisp over bright skies
-            paint.color = Color.argb((frac * 200).toInt(), 30, 15, 5)
-            canvas.drawCircle(px, py, rad + 2.5f, paint)
+            val rad = 5.5f + frac * 5.2f
+            paint.color = Color.argb((frac * 210).toInt(), 30, 15, 5)
+            canvas.drawCircle(px, py, rad + 2.6f, paint)
             paint.color = Color.argb((frac * 255).toInt(), 255, 224, 96)
             canvas.drawCircle(px, py, rad, paint)
         }
 
-        // Pulsing Target Reticle at predicted impact point!
         if (impact != null) {
             val (ix, iy) = impact
             val pulse = 1f + 0.16f * sin(engine.elapsedTime * 10f)
-            val rr = 28f * pulse
-            paint.color = 0x44EF4444
+            val rr = 30f * pulse
+            paint.color = 0x48EF4444
             canvas.drawCircle(ix, iy, rr, paint)
-            strokePaint.color = 0xFFFFE066.toInt()
-            strokePaint.strokeWidth = 4.2f
+            strokePaint.color = 0xFFFFE57F.toInt()
+            strokePaint.strokeWidth = 4.4f
             canvas.drawCircle(ix, iy, rr, strokePaint)
             strokePaint.color = 0xFFEF4444.toInt()
             strokePaint.strokeWidth = 3.2f
-            canvas.drawLine(ix - rr - 10f, iy, ix + rr + 10f, iy, strokePaint)
-            canvas.drawLine(ix, iy - rr - 10f, ix, iy + rr + 10f, strokePaint)
+            canvas.drawLine(ix - rr - 11f, iy, ix + rr + 11f, iy, strokePaint)
+            canvas.drawLine(ix, iy - rr - 11f, ix, iy + rr + 11f, strokePaint)
         }
 
-        // Bold Power % Badge above shooter
         val powerTxt = "${engine.aimPowerPct}%"
-        textOutlinePaint.textSize = 34f
-        textPaint.textSize = 34f
-        textPaint.color = 0xFFFFE066.toInt()
-        canvas.drawText(powerTxt, shooter.x, shooter.y - 84f, textOutlinePaint)
-        canvas.drawText(powerTxt, shooter.x, shooter.y - 84f, textPaint)
+        textOutlinePaint.textSize = 36f
+        textPaint.textSize = 36f
+        textPaint.color = 0xFFFFE57F.toInt()
+        canvas.drawText(powerTxt, shooter.x, shooter.y - 88f, textOutlinePaint)
+        canvas.drawText(powerTxt, shooter.x, shooter.y - 88f, textPaint)
     }
 
     private fun drawProjectiles(canvas: Canvas) {
         for (p in engine.projectiles) {
             if (!p.active) continue
 
-            // Rich fiery contrail
+            // Fiery glowing contrail
             val n = p.trail.size
             for (i in 0 until n) {
                 val (tx, ty) = p.trail[i]
                 val frac = (i + 1).toFloat() / (n + 1).toFloat()
-                paint.color = Color.argb((frac * 180).toInt(), 255, 165, 40)
-                canvas.drawCircle(tx, ty, p.radius * frac * 0.95f, paint)
+                paint.color = Color.argb((frac * 185).toInt(), 255, 170, 45)
+                canvas.drawCircle(tx, ty, p.radius * frac * 0.90f, paint)
             }
 
-            // Bright outer glow halo so player NEVER loses sight of their shot!
-            paint.color = 0x66FFD166
-            canvas.drawCircle(p.x, p.y, p.radius * 1.65f, paint)
+            // Bright radial fire glow around projectile
+            paint.shader = RadialGradient(
+                p.x, p.y, p.radius * 2.3f,
+                0x88FFD166.toInt(), 0x00FF7A00, Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(p.x, p.y, p.radius * 2.3f, paint)
+            paint.shader = null
+
+            val angleDeg = Math.toDegrees(atan2(p.vy.toDouble(), p.vx.toDouble())).toFloat()
 
             when (p.heroType) {
-                HeroType.SNIPER -> {
-                    val angle = atan2(p.vy, p.vx)
+                HeroType.BOMBER -> {
                     canvas.save()
                     canvas.translate(p.x, p.y)
-                    canvas.rotate(Math.toDegrees(angle.toDouble()).toFloat())
+                    canvas.rotate(p.age * 420f * if (p.isPlayer) 1f else -1f)
+                    val sz = 54f
+                    srcRect.set(0, 0, assets.projBomb.width, assets.projBomb.height)
+                    rectF.set(-sz * 0.5f, -sz * 0.5f, sz * 0.5f, sz * 0.5f)
+                    canvas.drawBitmap(assets.projBomb, srcRect, rectF, bmpPaint)
+                    canvas.restore()
+                }
+                HeroType.CRUSHER -> {
+                    canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(p.age * 300f * if (p.isPlayer) 1f else -1f)
+                    val sz = 62f
+                    srcRect.set(0, 0, assets.projBoulder.width, assets.projBoulder.height)
+                    rectF.set(-sz * 0.5f, -sz * 0.5f, sz * 0.5f, sz * 0.5f)
+                    canvas.drawBitmap(assets.projBoulder, srcRect, rectF, bmpPaint)
+                    canvas.restore()
+                }
+                HeroType.TRIFIRE -> {
+                    canvas.save()
+                    canvas.translate(p.x, p.y)
+                    // Comet tail points toward top-right in sprite -> orient along flight direction
+                    canvas.rotate(angleDeg + 135f)
+                    val sz = 62f
+                    srcRect.set(0, 0, assets.projFireball.width, assets.projFireball.height)
+                    rectF.set(-sz * 0.5f, -sz * 0.5f, sz * 0.5f, sz * 0.5f)
+                    canvas.drawBitmap(assets.projFireball, srcRect, rectF, bmpPaint)
+                    canvas.restore()
+                }
+                HeroType.SNIPER -> {
+                    canvas.save()
+                    canvas.translate(p.x, p.y)
+                    canvas.rotate(angleDeg)
                     paint.color = 0xFF10B981.toInt()
-                    canvas.drawRect(-26f, -5f, 16f, 5f, paint)
+                    canvas.drawRect(-30f, -5.5f, 18f, 5.5f, paint)
                     paint.color = 0xFFFFF1B8.toInt()
                     path.reset()
-                    path.moveTo(30f, 0f)
-                    path.lineTo(12f, -10f)
-                    path.lineTo(12f, 10f)
+                    path.moveTo(34f, 0f)
+                    path.lineTo(14f, -11f)
+                    path.lineTo(14f, 11f)
                     path.close()
                     canvas.drawPath(path, paint)
                     canvas.restore()
                 }
-                HeroType.TRIFIRE -> {
-                    paint.color = 0xFF7C3AED.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius + 5f, paint)
-                    paint.color = 0xFFFF6B00.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius, paint)
-                    paint.color = 0xFFFFF8DC.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius * 0.55f, paint)
-                }
-                HeroType.CRUSHER -> {
-                    paint.color = 0xFFFF6B00.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius + 4f, paint)
-                    paint.color = 0xFF57534E.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius, paint)
-                    strokePaint.color = 0xFFFFE066.toInt()
-                    strokePaint.strokeWidth = 3.5f
-                    canvas.drawCircle(p.x, p.y, p.radius - 2f, strokePaint)
-                }
                 HeroType.HEALER -> {
                     paint.color = 0xFF14B8A6.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius + 3f, paint)
+                    canvas.drawCircle(p.x, p.y, p.radius + 4f, paint)
                     paint.color = 0xFFA7F3D0.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius * 0.58f, paint)
-                }
-                HeroType.BOMBER -> {
-                    paint.color = 0xFF1E293B.toInt()
-                    canvas.drawCircle(p.x, p.y, p.radius, paint)
-                    strokePaint.color = 0xFFFFB703.toInt()
-                    strokePaint.strokeWidth = 3f
-                    canvas.drawCircle(p.x, p.y, p.radius, strokePaint)
-                    paint.color = 0xFFFF5722.toInt()
-                    canvas.drawCircle(p.x - 5f, p.y - 8f, 7f, paint)
-                    paint.color = 0xFFFFF1B8.toInt()
-                    canvas.drawCircle(p.x - 5f, p.y - 8f, 3.8f, paint)
+                    canvas.drawCircle(p.x, p.y, p.radius * 0.60f, paint)
                 }
             }
+        }
+    }
+
+    private fun drawPaintedExplosions(canvas: Canvas) {
+        val expBmp = assets.fxExplosion
+        srcRect.set(0, 0, expBmp.width, expBmp.height)
+        for (ex in engine.explosions) {
+            val progress = 1f - (ex.life / ex.maxLife).coerceIn(0f, 1f)
+            // Fast pop-in (0..0.28), then graceful expansion & fade-out
+            val scaleFactor = if (progress < 0.28f) {
+                0.35f + (progress / 0.28f) * 0.70f
+            } else {
+                1.05f + ((progress - 0.28f) / 0.72f) * 0.30f
+            }
+            val alpha = if (progress < 0.35f) 255 else ((1f - (progress - 0.35f) / 0.65f) * 255f).toInt().coerceIn(0, 255)
+            val sz = ex.maxSize * scaleFactor
+
+            canvas.save()
+            canvas.translate(ex.x, ex.y)
+            canvas.rotate(ex.rotation + progress * 24f)
+            alphaBmpPaint.alpha = alpha
+            rectF.set(-sz * 0.5f, -sz * 0.5f, sz * 0.5f, sz * 0.5f)
+            canvas.drawBitmap(expBmp, srcRect, rectF, alphaBmpPaint)
+            canvas.restore()
         }
     }
 

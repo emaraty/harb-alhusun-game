@@ -6,8 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Matrix
 
 /**
- * Loads and caches all hand-painted WebP game sprites (backgrounds, rolling wagon, blocks, dome, cannon, 5 heroes)
- * along with horizontally mirrored enemy-facing variants for zero per-frame allocation.
+ * Loads and caches all hand-painted WebP game sprites (backgrounds, rolling wagon, blocks, dome,
+ * cannon, 5 heroes, painted projectiles, cartoon explosion bursts, and UI crests).
  */
 class GameAssets(context: Context) {
     private val res = context.resources
@@ -26,6 +26,17 @@ class GameAssets(context: Context) {
     val blockStone: Bitmap = decode(R.drawable.block_stone)
     val blockSteel: Bitmap = decode(R.drawable.block_steel)
     val roofDome: Bitmap = decode(R.drawable.roof_dome)
+
+    // Painted Projectiles & Explosion Burst VFX
+    val fxExplosion: Bitmap = decode(R.drawable.fx_explosion)
+    val projBomb: Bitmap = decode(R.drawable.proj_bomb)
+    val projBoulder: Bitmap = decode(R.drawable.proj_boulder)
+    val projFireball: Bitmap = decode(R.drawable.proj_fireball)
+
+    // Painted UI Emblems (Home Crest, Victory Trophy, Defeat Shield)
+    val uiLogoCrest: Bitmap = decode(R.drawable.ui_logo_crest)
+    val uiVictoryCrest: Bitmap = decode(R.drawable.ui_victory_crest)
+    val uiDefeatCrest: Bitmap = decode(R.drawable.ui_defeat_crest)
 
     val heroesRight: Map<HeroType, Bitmap> = mapOf(
         HeroType.BOMBER to decode(R.drawable.hero_bomber),

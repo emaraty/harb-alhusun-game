@@ -120,6 +120,15 @@ data class Shockwave(
     val maxLife: Float
 )
 
+data class ExplosionSprite(
+    val x: Float,
+    val y: Float,
+    val maxSize: Float,
+    val rotation: Float,
+    var life: Float,
+    val maxLife: Float
+)
+
 data class FloatingText(
     var x: Float,
     var y: Float,

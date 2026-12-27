@@ -271,7 +271,7 @@ class MainActivity : Activity(), BattleListener {
             return
         }
 
-        battleHudLayer.visibility = if (currentScreen == ScreenMode.PAUSE || currentScreen == ScreenMode.RESULT) {
+        battleHudLayer.visibility = if (currentScreen == ScreenMode.PAUSE) {
             View.VISIBLE
         } else {
             View.GONE
@@ -337,31 +337,50 @@ class MainActivity : Activity(), BattleListener {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         )
 
-        // Center Ornate Title Crest + Battle Buttons (positioned slightly higher so live castles shine below!)
+        // Center Royal Crest + Battle Panel
         val centerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(26), dp(14), dp(26), dp(16))
-            background = makeGlossyPanel(0xCC221233.toInt(), 0xCC12091E.toInt(), 0xFFFFD166.toInt(), dp(22), dp(2))
+            setPadding(dp(24), dp(12), dp(24), dp(14))
+            background = makeGlossyPanel(0xCC241338.toInt(), 0xCC12091E.toInt(), 0xFFFFD166.toInt(), dp(22), dp(2))
         }
 
+        // Painted Royal Emblem Crest beside Title
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val crestImg = ImageView(this).apply {
+            setImageBitmap(assets.uiLogoCrest)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        headerRow.addView(crestImg, LinearLayout.LayoutParams(dp(74), dp(58)))
+        headerRow.addView(makeSpacer(dp(10)))
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
         val title = TextView(this).apply {
-            text = "⚔  ${Strings.appTitle}  ⚔"
+            text = Strings.appTitle
             setTextColor(0xFFFFE57F.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
             setShadowLayer(8f, 0f, 4f, 0xEE000000.toInt())
         }
         val subtitle = TextView(this).apply {
-            text = "${Strings.appSubtitle}  •  ${Strings.stage} ${storage.currentStage}: ${Strings.stageName(storage.currentStage)}"
+            text = "${Strings.appSubtitle} • ${Strings.stage} ${storage.currentStage}: ${Strings.stageName(storage.currentStage)}"
             setTextColor(0xFFF8FAFC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
         }
-        centerCol.addView(title)
-        centerCol.addView(subtitle)
-        centerCol.addView(makeSpacer(dp(12)))
+        titleCol.addView(title)
+        titleCol.addView(subtitle)
+        headerRow.addView(titleCol)
+
+        centerCol.addView(headerRow)
+        centerCol.addView(makeSpacer(dp(11)))
 
         // Primary Emerald-Gold Glossy BATTLE Button
         val playBtn = makeGlossyButton(
@@ -1149,71 +1168,148 @@ class MainActivity : Activity(), BattleListener {
     }
 
     private fun buildResultOverlay() {
-        val dim = FrameLayout(this).apply { setBackgroundColor(0xC8090714.toInt()) }
-        val borderCol = if (lastResultVictory) 0xFFFFE066.toInt() else 0xFFEF4444.toInt()
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(18), dp(28), dp(18))
-            background = makeGlossyPanel(0xF5241638.toInt(), 0xF5120B1F.toInt(), borderCol, dp(22), dp(2))
+        val dim = FrameLayout(this).apply {
+            setBackgroundColor(0xD4070512.toInt())
+            isClickable = true
         }
 
-        card.addView(TextView(this).apply {
-            text = if (lastResultVictory) "👑  ${Strings.victory}" else "💥  ${Strings.defeat}"
+        val borderCol = if (lastResultVictory) 0xFFFFE066.toInt() else 0xFFEF4444.toInt()
+        val topBg = if (lastResultVictory) 0xFA261640.toInt() else 0xFA2D121D.toInt()
+        val botBg = 0xFA11091D.toInt()
+
+        val screenW = resources.displayMetrics.widthPixels
+        val cardW = minOf((screenW * 0.86f).toInt(), dp(540))
+
+        // Spacious 2-column landscape modal (Emblem + Stars on one side, Title + Rewards + 2-row Buttons on the other)
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), dp(18), dp(22), dp(18))
+            background = makeGlossyPanel(topBg, botBg, borderCol, dp(22), dp(3))
+            elevation = dp(10).toFloat()
+        }
+
+        // Column 1: Big Painted Victory Trophy / Defeat Shield + Stars
+        val emblemCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        val crestImg = ImageView(this).apply {
+            setImageBitmap(if (lastResultVictory) assets.uiVictoryCrest else assets.uiDefeatCrest)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        emblemCol.addView(crestImg, LinearLayout.LayoutParams(dp(118), dp(118)))
+        emblemCol.addView(makeSpacer(dp(6)))
+
+        if (lastResultVictory) {
+            val stars = engine.getPlayerVictoryStars()
+            val starStr = (1..3).joinToString(" ") { idx -> if (idx <= stars) "⭐" else "☆" }
+            emblemCol.addView(TextView(this).apply {
+                text = starStr
+                setTextColor(0xFFFFE57F.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                gravity = Gravity.CENTER
+            })
+        } else {
+            emblemCol.addView(TextView(this).apply {
+                text = "⚔  ${Strings.stage} ${lastResultStage.number}"
+                setTextColor(0xFFFCA5A5.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+            })
+        }
+        card.addView(emblemCol, LinearLayout.LayoutParams(dp(130), ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(makeSpacer(dp(16)))
+
+        // Column 2: Clear Title, Stage Subtitle, Reward Pills, and Spacious 2-Row Buttons
+        val infoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+
+        infoCol.addView(TextView(this).apply {
+            text = if (lastResultVictory) Strings.victory else Strings.defeat
             setTextColor(if (lastResultVictory) 0xFFFFE57F.toInt() else 0xFFFCA5A5.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             gravity = Gravity.CENTER
+            setShadowLayer(6f, 0f, 3f, 0xEE000000.toInt())
         })
-        card.addView(TextView(this).apply {
+        infoCol.addView(TextView(this).apply {
             text = "${Strings.stage} ${lastResultStage.number} — ${Strings.stageName(lastResultStage.number)}"
             setTextColor(0xFFE2E8F0.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             gravity = Gravity.CENTER
         })
-        card.addView(makeSpacer(dp(10)))
-        card.addView(TextView(this).apply {
-            text = if (lastResultVictory) "${Strings.rewardGold}:  +🪙 $lastResultGold   •   +🏆 $lastResultTrophies"
-            else "${Strings.rewardGold}:  +🪙 $lastResultGold"
-            setTextColor(0xFF86EFAC.toInt())
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            gravity = Gravity.CENTER
-        })
-        card.addView(makeSpacer(dp(16)))
+        infoCol.addView(makeSpacer(dp(10)))
 
-        val btnRow = LinearLayout(this).apply {
+        // Distinct High-Contrast Reward Pills Row
+        val rewardRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        if (lastResultVictory && lastResultStage.number < 10) {
-            btnRow.addView(makeGlossyButton("⚔ ${Strings.nextStage}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFE57F.toInt(), 14.5f, dp(18), dp(10)) {
+        rewardRow.addView(makeStatPill("+🪙 $lastResultGold", 0xFF3F260B.toInt(), 0xFFFFD166.toInt()))
+        if (lastResultVictory && lastResultTrophies > 0) {
+            rewardRow.addView(makeSpacer(dp(10)))
+            rewardRow.addView(makeStatPill("+🏆 $lastResultTrophies", 0xFF1A2B4C.toInt(), 0xFF60A5FA.toInt()))
+        }
+        infoCol.addView(rewardRow)
+        infoCol.addView(makeSpacer(dp(14)))
+
+        // Row 1: Big Full-Width Primary CTA Button (Next Stage / Retry)
+        val primaryBtn = if (lastResultVictory && lastResultStage.number < 10) {
+            makeGlossyButton("⚔  ${Strings.nextStage}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 16f, dp(16), dp(11)) {
                 sound.playClick()
                 engine.startBattle(lastResultStage.number + 1)
                 showScreen(ScreenMode.BATTLE)
-            })
+            }
         } else {
-            btnRow.addView(makeGlossyButton("🔄 ${Strings.retry}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFE57F.toInt(), 14.5f, dp(18), dp(10)) {
+            makeGlossyButton("🔄  ${Strings.retry}", 0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(), 16f, dp(16), dp(11)) {
                 sound.playClick()
                 engine.startBattle(lastResultStage.number)
                 showScreen(ScreenMode.BATTLE)
-            })
+            }
         }
-        btnRow.addView(makeSpacer(dp(8)))
-        btnRow.addView(makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13.5f, dp(14), dp(10)) {
-            sound.playClick()
-            engine.startDemoBackdrop()
-            showScreen(ScreenMode.CASTLE)
-        })
-        btnRow.addView(makeSpacer(dp(8)))
-        btnRow.addView(makeGlossyButton("🏠 ${Strings.exitToMenu}", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13.5f, dp(14), dp(10)) {
-            sound.playClick()
-            engine.startDemoBackdrop()
-            showScreen(ScreenMode.HOME)
-        })
-        card.addView(btnRow)
+        infoCol.addView(primaryBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        infoCol.addView(makeSpacer(dp(9)))
 
-        dim.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        // Row 2: Two Equal-Width Secondary Buttons (My Castle | Main Menu) — NEVER squished!
+        val secondaryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        secondaryRow.addView(
+            makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13f, dp(8), dp(9)) {
+                sound.playClick()
+                engine.startDemoBackdrop()
+                showScreen(ScreenMode.CASTLE)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        secondaryRow.addView(makeSpacer(dp(8)))
+        secondaryRow.addView(
+            makeGlossyButton("🏠 ${Strings.exitToMenu}", 0xFF475569.toInt(), 0xFF1E293B.toInt(), 0xFFCBD5E1.toInt(), 13f, dp(8), dp(9)) {
+                sound.playClick()
+                engine.startDemoBackdrop()
+                showScreen(ScreenMode.HOME)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        infoCol.addView(secondaryRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        card.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        // Wrap in ScrollView so even ultra-short screens never clip a single pixel
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(
+                card,
+                FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            )
+        }
+        dim.addView(scroll, FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
