@@ -582,43 +582,51 @@ class GameCanvasView(
         val (pts, impact) = engine.getAimTrajectoryPreview()
         if (pts.isEmpty()) return
 
-        strokePaint.color = 0x99FFFBEB.toInt()
-        strokePaint.strokeWidth = 3.2f
-        canvas.drawCircle(engine.aimStartX, engine.aimStartY, 26f, strokePaint)
-        canvas.drawLine(engine.aimStartX, engine.aimStartY, engine.aimCurrentX, engine.aimCurrentY, strokePaint)
-        paint.color = 0xFFFFD166.toInt()
-        canvas.drawCircle(engine.aimCurrentX, engine.aimCurrentY, 12f, paint)
+        // Show slingshot pull line only when dragging on left slingshot zone
+        if (!engine.isDirectTargetAim) {
+            strokePaint.color = 0xAAFFFBEB.toInt()
+            strokePaint.strokeWidth = 3.2f
+            canvas.drawCircle(engine.aimStartX, engine.aimStartY, 24f, strokePaint)
+            canvas.drawLine(engine.aimStartX, engine.aimStartY, engine.aimCurrentX, engine.aimCurrentY, strokePaint)
+            paint.color = 0xFFFFD166.toInt()
+            canvas.drawCircle(engine.aimCurrentX, engine.aimCurrentY, 11f, paint)
+        }
 
+        val locked = engine.aimLockedOnEnemy
         val total = pts.size
         for (i in 0 until total) {
             val (px, py) = pts[i]
-            val frac = 1f - (i.toFloat() / total.toFloat()) * 0.55f
-            val rad = 5.5f + frac * 5.2f
-            paint.color = Color.argb((frac * 210).toInt(), 30, 15, 5)
+            val frac = 1f - (i.toFloat() / total.toFloat()) * 0.45f
+            val rad = 5.2f + frac * 4.8f
+            paint.color = Color.argb((frac * 210).toInt(), 20, 12, 5)
             canvas.drawCircle(px, py, rad + 2.6f, paint)
-            paint.color = Color.argb((frac * 255).toInt(), 255, 224, 96)
+            paint.color = if (locked) {
+                Color.argb((frac * 255).toInt(), 110, 245, 165)
+            } else {
+                Color.argb((frac * 255).toInt(), 255, 224, 96)
+            }
             canvas.drawCircle(px, py, rad, paint)
         }
 
         if (impact != null) {
             val (ix, iy) = impact
-            val pulse = 1f + 0.16f * sin(engine.elapsedTime * 10f)
-            val rr = 30f * pulse
-            paint.color = 0x48EF4444
+            val pulse = 1f + 0.14f * sin(engine.elapsedTime * 11f)
+            val rr = (if (locked) 34f else 28f) * pulse
+            paint.color = if (locked) 0x5522C55E else 0x44EF4444
             canvas.drawCircle(ix, iy, rr, paint)
-            strokePaint.color = 0xFFFFE57F.toInt()
-            strokePaint.strokeWidth = 4.4f
+            strokePaint.color = if (locked) 0xFF4ADE80.toInt() else 0xFFFFE57F.toInt()
+            strokePaint.strokeWidth = if (locked) 5.0f else 4.0f
             canvas.drawCircle(ix, iy, rr, strokePaint)
-            strokePaint.color = 0xFFEF4444.toInt()
+            strokePaint.color = if (locked) 0xFFFFE57F.toInt() else 0xFFEF4444.toInt()
             strokePaint.strokeWidth = 3.2f
             canvas.drawLine(ix - rr - 11f, iy, ix + rr + 11f, iy, strokePaint)
             canvas.drawLine(ix, iy - rr - 11f, ix, iy + rr + 11f, strokePaint)
         }
 
-        val powerTxt = "${engine.aimPowerPct}%"
-        textOutlinePaint.textSize = 36f
-        textPaint.textSize = 36f
-        textPaint.color = 0xFFFFE57F.toInt()
+        val powerTxt = if (locked) "🎯 ${engine.aimPowerPct}%" else "${engine.aimPowerPct}%"
+        textOutlinePaint.textSize = 34f
+        textPaint.textSize = 34f
+        textPaint.color = if (locked) 0xFF86EFAC.toInt() else 0xFFFFE57F.toInt()
         canvas.drawText(powerTxt, shooter.x, shooter.y - 88f, textOutlinePaint)
         canvas.drawText(powerTxt, shooter.x, shooter.y - 88f, textPaint)
     }

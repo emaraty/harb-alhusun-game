@@ -7,6 +7,7 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 enum class TurnPhase {
@@ -25,10 +26,10 @@ interface BattleListener {
 }
 
 /**
- * 2D artillery + block collapse physics engine for Harb Al-Husun v2.0.
- * Features smart dual-mode forward aiming (works whether pulling back OR dragging toward enemy),
- * full trajectory + impact reticle preview, animated siege cannon recoil, rolling castle intro,
- * shockwaves, hit-stop, and progressive AI.
+ * 2D artillery + block collapse physics engine for Harb Al-Husun v4.0.1.
+ * Features calibrated per-hero aiming (Slingshot on left half + Direct Target Drag on right half),
+ * full 120-step trajectory preview with target lock-on detection, animated siege cannon recoil,
+ * rolling castle intro, shockwaves, painted explosions, hit-stop, and progressive AI.
  */
 class BattleEngine(
     private val storage: GameStorage,
@@ -37,8 +38,8 @@ class BattleEngine(
     companion object {
         const val GRAVITY = 760f
         const val MAX_LAUNCH_SPEED = 1320f
-        const val MIN_LAUNCH_SPEED = 600f
-        const val MAX_PULL_DIST = 260f
+        const val MIN_LAUNCH_SPEED = 660f
+        const val MAX_PULL_DIST = 340f
     }
 
     var listener: BattleListener? = null
@@ -65,8 +66,12 @@ class BattleEngine(
         private set
     private var lastEnemyHeroIdx: Int = -1
 
-    // Aiming state (Smart Forward Aiming - NEVER shoots backwards!)
+    // Aiming state (Calibrated Left-Slingshot + Right-Direct-Target Aiming)
     var isDraggingAim: Boolean = false
+        private set
+    var isDirectTargetAim: Boolean = false
+        private set
+    var aimLockedOnEnemy: Boolean = false
         private set
     var aimStartX: Float = 0f
     var aimStartY: Float = 0f
@@ -278,6 +283,7 @@ class BattleEngine(
         }
 
         isDraggingAim = true
+        isDirectTargetAim = (worldX > 760f)
         aimStartX = worldX
         aimStartY = worldY
         aimCurrentX = worldX
@@ -299,26 +305,15 @@ class BattleEngine(
         }
         isDraggingAim = false
         val shooter = getActivePlayerHero() ?: return
-        val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
 
-        if (pullDist < 22f) {
-            // Quick tap directly on the enemy side fires an intuitive lob right at that tapped spot!
-            if (aimCurrentX > 760f) {
-                val (sx, sy) = getLaunchOrigin(shooter)
-                val (vx, vy) = solveBallisticShot(
-                    startX = sx,
-                    startY = sy,
-                    targetX = aimCurrentX,
-                    targetY = aimCurrentY.coerceAtMost(StageCatalog.GROUND_Y - 40f),
-                    gravityMul = shooter.type.gravityMul,
-                    accuracy = 0.99f
-                )
-                playerCannonAngleDeg = Math.toDegrees(atan2(vy.toDouble(), vx.toDouble())).toFloat().coerceIn(-75f, -12f)
-                launchProjectile(shooter, vx, vy)
-            }
+        if (isDirectTargetAim) {
+            // Direct target drag/tap on enemy half: fires accurately right at the aimed spot!
+            launchProjectile(shooter, aimVx, aimVy)
             return
         }
 
+        val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
+        if (pullDist < 22f) return
         launchProjectile(shooter, aimVx, aimVy)
     }
 
@@ -390,26 +385,46 @@ class BattleEngine(
     }
 
     /**
-     * Dual-mode Smart Forward Aiming:
-     * - Pull LEFT/DOWN (Angry Birds slingshot) -> launches FORWARD-RIGHT toward enemy!
-     * - Drag RIGHT/UP (pointing directly at enemy) -> ALSO launches FORWARD-RIGHT toward enemy!
-     * - Angle is always clamped to a valid forward artillery arc (-16°..-72°) so a shot NEVER goes backwards!
+     * Calibrated Dual-Mode Aiming (consistent, effortless reach for ALL 5 heroes):
+     * - Right half (near enemy castle): Direct-Target Aiming! Slide finger over any enemy hero/block and the arc tracks directly to your finger!
+     * - Left half (near your castle): Silky-smooth Slingshot pull-back normalized by sqrt(gravityMul) so Sniper never overshoots and Crusher never falls short!
      */
     private fun computeAimVelocity() {
         val shooter = getActivePlayerHero() ?: return
+        val (sx, sy) = getLaunchOrigin(shooter)
+
+        if (isDirectTargetAim) {
+            val targetX = aimCurrentX.coerceIn(720f, StageCatalog.WORLD_W - 20f)
+            val targetY = aimCurrentY.coerceIn(120f, StageCatalog.GROUND_Y - 12f)
+            val dx = targetX - sx
+            val dy = targetY - sy
+            val g = GRAVITY * shooter.type.gravityMul
+            val wind = currentStage.wind
+            // Smooth heroic arc flight time scaled naturally by hero gravity
+            val baseTime = (abs(dx) / (760f / sqrt(shooter.type.gravityMul))).coerceIn(0.85f, 1.85f)
+            aimVx = (dx - 0.5f * wind * baseTime * baseTime) / baseTime
+            aimVy = (dy - 0.5f * g * baseTime * baseTime) / baseTime
+            val spd = hypot(aimVx, aimVy)
+            aimPowerPct = ((spd / (MAX_LAUNCH_SPEED * sqrt(shooter.type.gravityMul))) * 100f).toInt().coerceIn(25, 100)
+            playerCannonAngleDeg = Math.toDegrees(atan2(aimVy.toDouble(), aimVx.toDouble())).toFloat().coerceIn(-74f, -10f)
+            return
+        }
+
+        // Left-side Slingshot mode (smooth, jitter-free, never flips unexpectedly)
         var dx = aimStartX - aimCurrentX
         var dy = aimStartY - aimCurrentY
-
-        // If the user dragged forward (to the right) toward the enemy castle, flip vector to direct-aim mode!
-        if (dx < -10f) {
+        if (dx < -16f) {
             dx = -dx
             dy = -dy
         }
 
         val dist = hypot(dx, dy)
+        val gravNorm = sqrt(shooter.type.gravityMul)
         if (dist < 4f) {
-            aimVx = 920f * shooter.type.projectileSpeedMul
-            aimVy = -660f * shooter.type.projectileSpeedMul
+            val defSpd = 980f * gravNorm
+            val defAng = (-36.0 * PI / 180.0).toFloat()
+            aimVx = cos(defAng) * defSpd
+            aimVy = sin(defAng) * defSpd
             aimPowerPct = 55
             playerCannonAngleDeg = -36f
             return
@@ -419,26 +434,28 @@ class BattleEngine(
         val ratio = (clampedDist / MAX_PULL_DIST).coerceIn(0f, 1f)
         aimPowerPct = (20 + ratio * 80f).toInt().coerceIn(20, 100)
 
-        // Ensure forward & upward ballistic angle (-16 deg to -72 deg)
-        val forwardDx = abs(dx).coerceAtLeast(18f)
-        val upwardDy = if (dy < -12f) dy else (-abs(dy).coerceAtLeast(forwardDx * 0.38f))
+        // Smooth continuous forward angle from -14° (flat sniper line) to -72° (high mortar arc)
+        val forwardDx = abs(dx).coerceAtLeast(24f)
+        val upwardDy = -abs(dy).coerceAtLeast(forwardDx * 0.25f)
         val rawAngle = atan2(upwardDy, forwardDx)
-        val clampedAngle = rawAngle.coerceIn((-72.0 * PI / 180.0).toFloat(), (-16.0 * PI / 180.0).toFloat())
+        val clampedAngle = rawAngle.coerceIn((-72.0 * PI / 180.0).toFloat(), (-14.0 * PI / 180.0).toFloat())
 
-        val speed = (MIN_LAUNCH_SPEED + (MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED) * ratio) * shooter.type.projectileSpeedMul
+        // Range-normalized speed so ALL 5 heroes comfortably span the enemy castle at 45%..85% pull!
+        val speed = (MIN_LAUNCH_SPEED + (MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED) * ratio) * gravNorm
         aimVx = cos(clampedAngle) * speed
         aimVy = sin(clampedAngle) * speed
         playerCannonAngleDeg = Math.toDegrees(clampedAngle.toDouble()).toFloat()
     }
 
     /**
-     * Computes full predicted trajectory across the battlefield AND exact predicted impact spot on enemy castle or sand.
+     * Computes FULL predicted trajectory (up to 4.2s / 120 steps) AND detects whether reticle is LOCKED ON an enemy hero or block.
      */
     fun getAimTrajectoryPreview(): Pair<List<Pair<Float, Float>>, Pair<Float, Float>?> {
         val shooter = getActivePlayerHero() ?: return emptyList<Pair<Float, Float>>() to null
         if (!isDraggingAim) return emptyList<Pair<Float, Float>>() to null
-        val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
-        if (pullDist < 16f) return emptyList<Pair<Float, Float>>() to null
+        if (!isDirectTargetAim && hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY) < 16f) {
+            return emptyList<Pair<Float, Float>>() to null
+        }
 
         val pts = mutableListOf<Pair<Float, Float>>()
         val (startX, startY) = getLaunchOrigin(shooter)
@@ -448,10 +465,11 @@ class BattleEngine(
         var vy = aimVy
         val g = GRAVITY * shooter.type.gravityMul
         val wind = currentStage.wind
-        val step = 0.036f
+        val step = 0.035f
         var impact: Pair<Float, Float>? = null
+        aimLockedOnEnemy = false
 
-        for (i in 0 until 55) {
+        for (i in 0 until 120) {
             px += vx * step + 0.5f * wind * step * step
             py += vy * step + 0.5f * g * step * step
             vx += wind * step
@@ -469,13 +487,14 @@ class BattleEngine(
                 b.alive && !b.isPlayer && px >= b.x - 10f && px <= b.x + b.w + 10f && py >= b.y - 10f && py <= b.y + b.h + 10f
             }
             val hitEnemyHero = heroes.any { h ->
-                h.alive && !h.isPlayer && hypot(px - h.x, py - h.y) <= h.radius + 12f
+                h.alive && !h.isPlayer && hypot(px - h.x, py - h.y) <= h.radius + 16f
             }
             if (hitEnemyBlock || hitEnemyHero) {
                 impact = px to py
+                aimLockedOnEnemy = true
                 break
             }
-            if (px > StageCatalog.WORLD_W + 60f) break
+            if (px > StageCatalog.WORLD_W + 90f) break
         }
         return pts to impact
     }

@@ -367,12 +367,16 @@ class MainActivity : Activity(), BattleListener {
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         )
 
-        // Center Royal Crest + Campaign Battle Panel
+        // Center Royal Crest + Campaign Battle Panel (explicit responsive width so Android LinearLayout NEVER collapses!)
+        val screenW = resources.displayMetrics.widthPixels
+        val cardW = minOf((screenW * 0.72f).toInt(), dp(470)).coerceAtLeast(dp(300))
+
         val centerCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(12), dp(24), dp(14))
-            background = makeGlossyPanel(0xCC241338.toInt(), 0xCC12091E.toInt(), 0xFFFFD166.toInt(), dp(22), dp(2))
+            setPadding(dp(22), dp(14), dp(22), dp(16))
+            background = makeGlossyPanel(0xDC241338.toInt(), 0xDC12091E.toInt(), 0xFFFFD166.toInt(), dp(22), dp(2))
+            elevation = dp(8).toFloat()
         }
 
         val headerRow = LinearLayout(this).apply {
@@ -404,21 +408,21 @@ class MainActivity : Activity(), BattleListener {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             gravity = Gravity.CENTER
         })
-        headerRow.addView(titleCol)
+        headerRow.addView(titleCol, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        centerCol.addView(headerRow)
-        centerCol.addView(makeSpacer(dp(11)))
+        centerCol.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        centerCol.addView(makeSpacer(dp(12)))
 
         val bossIcon = if (storage.currentMatch == 5) "👑 " else "🔥 "
         val playBtn = makeGlossyButton(
             "$bossIcon${Strings.play}  (${Strings.stage} ${storage.currentLevel} - ${storage.currentMatch}/5)",
             0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(),
-            textSizeSp = 17f, padH = dp(28), padV = dp(11)
+            textSizeSp = 17f, padH = dp(20), padV = dp(11)
         ) {
             sound.playClick()
             launchBattle(storage.currentLevel, storage.currentMatch)
         }
-        centerCol.addView(playBtn)
+        centerCol.addView(playBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         centerCol.addView(makeSpacer(dp(10)))
 
         val rowBtns = LinearLayout(this).apply {
@@ -426,31 +430,34 @@ class MainActivity : Activity(), BattleListener {
             gravity = Gravity.CENTER
         }
         rowBtns.addView(
-            makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13.5f, dp(14), dp(9)) {
+            makeGlossyButton("🏰 ${Strings.myCastle}", 0xFFD97706.toInt(), 0xFF92400E.toInt(), 0xFFFDE68A.toInt(), 13f, dp(8), dp(9)) {
                 sound.playClick()
                 showScreen(ScreenMode.CASTLE)
-            }
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
         )
-        rowBtns.addView(makeSpacer(dp(8)))
+        rowBtns.addView(makeSpacer(dp(7)))
         rowBtns.addView(
-            makeGlossyButton("🗺 ${Strings.stages}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13.5f, dp(14), dp(9)) {
+            makeGlossyButton("🗺 ${Strings.stages}", 0xFF2563EB.toInt(), 0xFF1E3A8A.toInt(), 0xFF93C5FD.toInt(), 13f, dp(8), dp(9)) {
                 sound.playClick()
                 inspectedLevelInMap = storage.currentLevel
                 showScreen(ScreenMode.STAGES)
-            }
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f)
         )
-        rowBtns.addView(makeSpacer(dp(8)))
+        rowBtns.addView(makeSpacer(dp(7)))
         rowBtns.addView(
-            makeGlossyButton("🚪 ${Strings.exitApp}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 13f, dp(12), dp(9)) {
+            makeGlossyButton("🚪 ${Strings.exitApp}", 0xFFDC2626.toInt(), 0xFF7F1D1D.toInt(), 0xFFFCA5A5.toInt(), 12.5f, dp(8), dp(9)) {
                 sound.playClick()
                 finish()
-            }
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.9f)
         )
-        centerCol.addView(rowBtns)
+        centerCol.addView(rowBtns, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         container.addView(
             centerCol,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+            FrameLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
         )
 
         overlayLayer.addView(
@@ -1209,9 +1216,9 @@ class MainActivity : Activity(), BattleListener {
 
         val scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            addView(card)
+            addView(card, FrameLayout.LayoutParams(dp(356), ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        dim.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        dim.addView(scroll, FrameLayout.LayoutParams(dp(356), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
@@ -1259,7 +1266,7 @@ class MainActivity : Activity(), BattleListener {
             finish()
         }, LinearLayout.LayoutParams(dp(240), ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        dim.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        dim.addView(card, FrameLayout.LayoutParams(dp(296), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         overlayLayer.addView(dim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
