@@ -20,7 +20,7 @@ object Strings {
     val stage get() = t("المرحلة", "STAGE")
     val levelShort get() = t("م.", "LV.")
 
-    val yourTurn get() = t("دورك — اسحب للتصويب!", "YOUR TURN — DRAG TO AIM!")
+    val yourTurn get() = t("دورك! اسحب للتصويب أو اضغط على قلعة الخصم", "YOUR TURN! DRAG TO AIM OR TAP ENEMY")
     val tapToSplit get() = t("المس الشاشة لانقسام الشهاب!", "TAP MID-AIR TO SPLIT!")
     val enemyTurn get() = t("دور الخصم...", "ENEMY TURN...")
     val windLabel get() = t("الرياح", "WIND")

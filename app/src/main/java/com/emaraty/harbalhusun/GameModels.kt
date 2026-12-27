@@ -1,9 +1,9 @@
 package com.emaraty.harbalhusun
 
 enum class BlockMaterial(val baseHp: Float, val tier: Int) {
-    WOOD(85f, 0),
-    STONE(155f, 1),
-    STEEL(240f, 2);
+    WOOD(90f, 0),
+    STONE(165f, 1),
+    STEEL(250f, 2);
 
     companion object {
         fun fromTier(t: Int): BlockMaterial = values().firstOrNull { it.tier == t } ?: WOOD
@@ -20,11 +20,11 @@ enum class HeroType(
     val primaryColor: Int,
     val accentColor: Int
 ) {
-    BOMBER(0, 125f, 52f, 118f, 1.00f, 1.00f, 0xFFD62828.toInt(), 0xFFFFB703.toInt()),
-    SNIPER(1, 105f, 64f, 44f, 1.26f, 0.72f, 0xFF1E9E68.toInt(), 0xFF9EF0C0.toInt()),
-    TRIFIRE(2, 110f, 34f, 76f, 1.04f, 0.96f, 0xFF8B3DFF.toInt(), 0xFFFF7A1A.toInt()),
-    CRUSHER(3, 145f, 58f, 92f, 0.90f, 1.15f, 0xFFD97706.toInt(), 0xFFFDE68A.toInt()),
-    HEALER(4, 120f, 42f, 145f, 0.96f, 0.92f, 0xFF0EA5A4.toInt(), 0xFF99F6E4.toInt());
+    BOMBER(0, 130f, 58f, 135f, 1.00f, 1.00f, 0xFFD62828.toInt(), 0xFFFFB703.toInt()),
+    SNIPER(1, 110f, 70f, 56f, 1.24f, 0.72f, 0xFF1E9E68.toInt(), 0xFF9EF0C0.toInt()),
+    TRIFIRE(2, 115f, 38f, 92f, 1.04f, 0.94f, 0xFF4F46E5.toInt(), 0xFFFF7A1A.toInt()),
+    CRUSHER(3, 155f, 64f, 112f, 0.92f, 1.12f, 0xFFD97706.toInt(), 0xFFFDE68A.toInt()),
+    HEALER(4, 125f, 48f, 150f, 0.98f, 0.90f, 0xFF0EA5A4.toInt(), 0xFF99F6E4.toInt());
 
     companion object {
         fun fromId(id: Int): HeroType = values().firstOrNull { it.id == id } ?: BOMBER
@@ -66,12 +66,13 @@ data class HeroUnit(
     var col: Int,
     var x: Float,
     var y: Float,
-    val radius: Float = 27f,
+    val radius: Float = 38f,
     var maxHp: Float,
     var hp: Float,
     var vy: Float = 0f,
     var flashTimer: Float = 0f,
-    var animPhase: Float = 0f
+    var animPhase: Float = 0f,
+    var recoilTimer: Float = 0f
 ) {
     val alive: Boolean get() = hp > 0f
     val damage: Float get() = type.baseDamage * (1f + (level - 1) * 0.16f)
@@ -110,6 +111,15 @@ data class Particle(
     var isRect: Boolean = false
 )
 
+data class Shockwave(
+    val x: Float,
+    val y: Float,
+    val maxRadius: Float,
+    val color: Int,
+    var life: Float,
+    val maxLife: Float
+)
+
 data class FloatingText(
     var x: Float,
     var y: Float,
@@ -118,18 +128,18 @@ data class FloatingText(
     val color: Int,
     var life: Float,
     var maxLife: Float,
-    val textSize: Float = 30f
+    val textSize: Float = 36f
 )
 
 data class StageDef(
     val number: Int,
     val theme: ArenaTheme,
-    val wind: Float, // -120..+120 px/s^2 horizontal acceleration
+    val wind: Float,
     val enemyBlueprint: Int,
     val enemyWallTier: Int,
     val enemyHeroLevel: Int,
     val enemySquad: List<HeroType>,
-    val aiAccuracy: Float, // 0.55..0.95
+    val aiAccuracy: Float,
     val rewardGold: Int,
     val rewardTrophies: Int
 )

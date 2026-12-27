@@ -7,7 +7,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 enum class TurnPhase {
@@ -26,17 +25,20 @@ interface BattleListener {
 }
 
 /**
- * 2D artillery + block collapse physics engine for Harb Al-Husun.
+ * 2D artillery + block collapse physics engine for Harb Al-Husun v2.0.
+ * Features smart dual-mode forward aiming (works whether pulling back OR dragging toward enemy),
+ * full trajectory + impact reticle preview, animated siege cannon recoil, rolling castle intro,
+ * shockwaves, hit-stop, and progressive AI.
  */
 class BattleEngine(
     private val storage: GameStorage,
     private val sound: SoundEngine
 ) {
     companion object {
-        const val GRAVITY = 780f
-        const val MAX_LAUNCH_SPEED = 1140f
-        const val MIN_LAUNCH_SPEED = 320f
-        const val MAX_PULL_DIST = 210f
+        const val GRAVITY = 760f
+        const val MAX_LAUNCH_SPEED = 1320f
+        const val MIN_LAUNCH_SPEED = 600f
+        const val MAX_PULL_DIST = 260f
     }
 
     var listener: BattleListener? = null
@@ -55,25 +57,43 @@ class BattleEngine(
     val heroes = mutableListOf<HeroUnit>()
     val projectiles = mutableListOf<Projectile>()
     val particles = mutableListOf<Particle>()
+    val shockwaves = mutableListOf<Shockwave>()
     val floatingTexts = mutableListOf<FloatingText>()
 
     var activePlayerHeroId: Int = -1
         private set
     private var lastEnemyHeroIdx: Int = -1
 
-    // Slingshot aiming state
+    // Aiming state (Smart Forward Aiming - NEVER shoots backwards!)
     var isDraggingAim: Boolean = false
         private set
     var aimStartX: Float = 0f
     var aimStartY: Float = 0f
     var aimCurrentX: Float = 0f
     var aimCurrentY: Float = 0f
-    var aimVx: Float = 0f
-    var aimVy: Float = 0f
+    var aimVx: Float = 940f
+    var aimVy: Float = -680f
+    var aimPowerPct: Int = 65
+        private set
+
+    // Mounted Siege Cannon states (for crisp visual feedback)
+    var playerCannonAngleDeg: Float = -35f
+        private set
+    var enemyCannonAngleDeg: Float = -35f
+        private set
+    var playerCannonRecoil: Float = 0f
+        private set
+    var enemyCannonRecoil: Float = 0f
+        private set
+
+    // Rolling entrance animation (0 = offscreen, 1 = arrived at battle positions)
+    var introProgress: Float = 1f
+        private set
 
     // Visual effects timers
     var shakeTimer: Float = 0f
     var shakeIntensity: Float = 0f
+    var hitStopTimer: Float = 0f
     var elapsedTime: Float = 0f
     var windOffset: Float = 0f
     var chassisBobPhase: Float = 0f
@@ -88,6 +108,24 @@ class BattleEngine(
     val playerHeroes: List<HeroUnit> get() = heroes.filter { it.isPlayer }
     val enemyHeroes: List<HeroUnit> get() = heroes.filter { !it.isPlayer }
 
+    fun getPlayerCastleHpFraction(): Float {
+        val hMax = heroes.filter { it.isPlayer }.sumOf { it.maxHp.toDouble() }.toFloat()
+        val hCur = heroes.filter { it.isPlayer && it.alive }.sumOf { it.hp.toDouble() }.toFloat()
+        val bMax = blocks.filter { it.isPlayer }.sumOf { it.maxHp.toDouble() }.toFloat()
+        val bCur = blocks.filter { it.isPlayer && it.alive }.sumOf { it.hp.toDouble() }.toFloat()
+        val denom = (hMax + bMax * 0.4f).coerceAtLeast(1f)
+        return ((hCur + bCur * 0.4f) / denom).coerceIn(0f, 1f)
+    }
+
+    fun getEnemyCastleHpFraction(): Float {
+        val hMax = heroes.filter { !it.isPlayer }.sumOf { it.maxHp.toDouble() }.toFloat()
+        val hCur = heroes.filter { !it.isPlayer && it.alive }.sumOf { it.hp.toDouble() }.toFloat()
+        val bMax = blocks.filter { !it.isPlayer }.sumOf { it.maxHp.toDouble() }.toFloat()
+        val bCur = blocks.filter { !it.isPlayer && it.alive }.sumOf { it.hp.toDouble() }.toFloat()
+        val denom = (hMax + bMax * 0.4f).coerceAtLeast(1f)
+        return ((hCur + bCur * 0.4f) / denom).coerceIn(0f, 1f)
+    }
+
     fun getActivePlayerHero(): HeroUnit? {
         val current = heroes.firstOrNull { it.id == activePlayerHeroId && it.isPlayer && it.alive }
         if (current != null) return current
@@ -96,10 +134,25 @@ class BattleEngine(
         return fallback
     }
 
+    fun getPlayerCannonOrigin(): Pair<Float, Float> {
+        val frontColTop = blocks
+            .filter { it.isPlayer && it.col == 3 && it.alive }
+            .minOfOrNull { it.y } ?: StageCatalog.DECK_Y
+        return (StageCatalog.PLAYER_BASE_X + 3.55f * StageCatalog.BLOCK_W) to (frontColTop - 22f)
+    }
+
+    fun getEnemyCannonOrigin(): Pair<Float, Float> {
+        val frontColTop = blocks
+            .filter { !it.isPlayer && it.col == 0 && it.alive }
+            .minOfOrNull { it.y } ?: StageCatalog.DECK_Y
+        return (StageCatalog.ENEMY_BASE_X + 0.45f * StageCatalog.BLOCK_W) to (frontColTop - 22f)
+    }
+
     fun startDemoBackdrop() {
         demoMode = true
         paused = false
         finishedEmitted = false
+        introProgress = 1f
         currentStage = StageCatalog.getStage(storage.currentStage)
         rebuildFortresses(currentStage)
         phase = TurnPhase.DEMO_IDLE
@@ -115,11 +168,14 @@ class BattleEngine(
         currentStage = StageCatalog.getStage(stageNumber)
         storage.currentStage = currentStage.number
         rebuildFortresses(currentStage)
+        introProgress = 0f
         phase = TurnPhase.PLAYER_AIM
         lastTurnWasPlayer = true
         isDraggingAim = false
         activePlayerHeroId = heroes.firstOrNull { it.isPlayer && it.alive }?.id ?: -1
         lastEnemyHeroIdx = -1
+        playerCannonAngleDeg = -36f
+        enemyCannonAngleDeg = -36f
         listener?.onHudChanged()
     }
 
@@ -128,9 +184,11 @@ class BattleEngine(
         heroes.clear()
         projectiles.clear()
         particles.clear()
+        shockwaves.clear()
         floatingTexts.clear()
         shakeTimer = 0f
         shakeIntensity = 0f
+        hitStopTimer = 0f
 
         val (pBlocks, pHeroes) = StageCatalog.buildCastle(
             isPlayer = true,
@@ -166,7 +224,7 @@ class BattleEngine(
     }
 
     fun onTouchDown(worldX: Float, worldY: Float) {
-        if (demoMode || paused) return
+        if (demoMode || paused || introProgress < 0.85f) return
 
         // Mid-air tap for Tri-Fire split!
         if (phase == TurnPhase.PROJECTILE_FLIGHT) {
@@ -176,15 +234,14 @@ class BattleEngine(
 
         if (phase != TurnPhase.PLAYER_AIM) return
 
-        // Tap on an alive player hero to switch active shooter
+        // Tap directly on an alive player hero to switch active shooter
         val tappedHero = heroes.firstOrNull {
-            it.isPlayer && it.alive && hypot(worldX - it.x, worldY - it.y) <= it.radius + 26f
+            it.isPlayer && it.alive && hypot(worldX - it.x, worldY - it.y) <= it.radius + 30f
         }
         if (tappedHero != null && tappedHero.id != activePlayerHeroId) {
             selectPlayerHeroById(tappedHero.id)
         }
 
-        // Start slingshot drag anywhere on the arena
         isDraggingAim = true
         aimStartX = worldX
         aimStartY = worldY
@@ -206,15 +263,27 @@ class BattleEngine(
             return
         }
         isDraggingAim = false
-        val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
-        if (pullDist < 26f) return
-
         val shooter = getActivePlayerHero() ?: return
-        if (shooter.type == HeroType.HEALER && aimVx < 90f) {
-            // Pulling forward/down or aiming gently on self heals own fortress
-            castHealerAbility(shooter)
+        val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
+
+        if (pullDist < 22f) {
+            // Quick tap directly on the enemy side fires an intuitive lob right at that tapped spot!
+            if (aimCurrentX > 760f) {
+                val (sx, sy) = getLaunchOrigin(shooter)
+                val (vx, vy) = solveBallisticShot(
+                    startX = sx,
+                    startY = sy,
+                    targetX = aimCurrentX,
+                    targetY = aimCurrentY.coerceAtMost(StageCatalog.GROUND_Y - 40f),
+                    gravityMul = shooter.type.gravityMul,
+                    accuracy = 0.99f
+                )
+                playerCannonAngleDeg = Math.toDegrees(atan2(vy.toDouble(), vx.toDouble())).toFloat().coerceIn(-75f, -12f)
+                launchProjectile(shooter, vx, vy)
+            }
             return
         }
+
         launchProjectile(shooter, aimVx, aimVy)
     }
 
@@ -228,44 +297,45 @@ class BattleEngine(
 
     private fun castHealerAbility(healer: HeroUnit) {
         sound.playHeal()
-        val healAmt = healer.damage * 1.15f
+        healer.recoilTimer = 0.35f
+        val healAmt = healer.damage * 1.25f
         val ownBlocks = blocks.filter { it.isPlayer == healer.isPlayer && it.alive }
         ownBlocks.forEach { b ->
             val before = b.hp
-            b.hp = min(b.maxHp, b.hp + healAmt * 0.9f)
-            if (b.hp > before + 2f) {
-                b.flashTimer = 0.28f
-            }
+            b.hp = min(b.maxHp, b.hp + healAmt * 0.95f)
+            if (b.hp > before + 2f) b.flashTimer = 0.30f
         }
         val ownHeroes = heroes.filter { it.isPlayer == healer.isPlayer && it.alive }
         ownHeroes.forEach { h ->
             val before = h.hp
-            h.hp = min(h.maxHp, h.hp + healAmt * 0.8f)
+            h.hp = min(h.maxHp, h.hp + healAmt * 0.85f)
             if (h.hp > before + 1f) {
                 h.flashTimer = 0.30f
                 floatingTexts.add(
                     FloatingText(
                         x = h.x,
-                        y = h.y - 38f,
-                        vy = -52f,
+                        y = h.y - 50f,
+                        vy = -56f,
                         text = "+${(h.hp - before).toInt()}",
                         color = 0xFF34D399.toInt(),
-                        life = 1.1f,
-                        maxLife = 1.1f
+                        life = 1.2f,
+                        maxLife = 1.2f,
+                        textSize = 36f
                     )
                 )
             }
         }
+        shockwaves.add(Shockwave(healer.x, healer.y, 180f, 0xFF34D399.toInt(), 0.55f, 0.55f))
         floatingTexts.add(
             FloatingText(
                 x = healer.x,
-                y = healer.y - 64f,
-                vy = -44f,
+                y = healer.y - 84f,
+                vy = -48f,
                 text = Strings.healCast,
                 color = 0xFF6EE7B7.toInt(),
-                life = 1.25f,
-                maxLife = 1.25f,
-                textSize = 34f
+                life = 1.3f,
+                maxLife = 1.3f,
+                textSize = 40f
             )
         )
         spawnHealBurst(healer.x, healer.y)
@@ -276,49 +346,103 @@ class BattleEngine(
         listener?.onHudChanged()
     }
 
+    private fun getLaunchOrigin(shooter: HeroUnit): Pair<Float, Float> {
+        return if (shooter.isPlayer) {
+            (shooter.x + 30f) to (shooter.y - 16f)
+        } else {
+            (shooter.x - 30f) to (shooter.y - 16f)
+        }
+    }
+
+    /**
+     * Dual-mode Smart Forward Aiming:
+     * - Pull LEFT/DOWN (Angry Birds slingshot) -> launches FORWARD-RIGHT toward enemy!
+     * - Drag RIGHT/UP (pointing directly at enemy) -> ALSO launches FORWARD-RIGHT toward enemy!
+     * - Angle is always clamped to a valid forward artillery arc (-16°..-72°) so a shot NEVER goes backwards!
+     */
     private fun computeAimVelocity() {
         val shooter = getActivePlayerHero() ?: return
         var dx = aimStartX - aimCurrentX
         var dy = aimStartY - aimCurrentY
+
+        // If the user dragged forward (to the right) toward the enemy castle, flip vector to direct-aim mode!
+        if (dx < -10f) {
+            dx = -dx
+            dy = -dy
+        }
+
         val dist = hypot(dx, dy)
-        if (dist < 1f) {
-            aimVx = 0f
-            aimVy = 0f
+        if (dist < 4f) {
+            aimVx = 920f * shooter.type.projectileSpeedMul
+            aimVy = -660f * shooter.type.projectileSpeedMul
+            aimPowerPct = 55
+            playerCannonAngleDeg = -36f
             return
         }
-        val clamped = dist.coerceAtMost(MAX_PULL_DIST)
-        val ratio = clamped / MAX_PULL_DIST
-        val nx = dx / dist
-        val ny = dy / dist
+
+        val clampedDist = dist.coerceAtMost(MAX_PULL_DIST)
+        val ratio = (clampedDist / MAX_PULL_DIST).coerceIn(0f, 1f)
+        aimPowerPct = (20 + ratio * 80f).toInt().coerceIn(20, 100)
+
+        // Ensure forward & upward ballistic angle (-16 deg to -72 deg)
+        val forwardDx = abs(dx).coerceAtLeast(18f)
+        val upwardDy = if (dy < -12f) dy else (-abs(dy).coerceAtLeast(forwardDx * 0.38f))
+        val rawAngle = atan2(upwardDy, forwardDx)
+        val clampedAngle = rawAngle.coerceIn((-72.0 * PI / 180.0).toFloat(), (-16.0 * PI / 180.0).toFloat())
+
         val speed = (MIN_LAUNCH_SPEED + (MAX_LAUNCH_SPEED - MIN_LAUNCH_SPEED) * ratio) * shooter.type.projectileSpeedMul
-        aimVx = nx * speed
-        aimVy = ny * speed
+        aimVx = cos(clampedAngle) * speed
+        aimVy = sin(clampedAngle) * speed
+        playerCannonAngleDeg = Math.toDegrees(clampedAngle.toDouble()).toFloat()
     }
 
-    fun getAimTrajectoryPoints(count: Int = 20): List<Pair<Float, Float>> {
-        val shooter = getActivePlayerHero() ?: return emptyList()
-        if (!isDraggingAim) return emptyList()
+    /**
+     * Computes full predicted trajectory across the battlefield AND exact predicted impact spot on enemy castle or sand.
+     */
+    fun getAimTrajectoryPreview(): Pair<List<Pair<Float, Float>>, Pair<Float, Float>?> {
+        val shooter = getActivePlayerHero() ?: return emptyList<Pair<Float, Float>>() to null
+        if (!isDraggingAim) return emptyList<Pair<Float, Float>>() to null
         val pullDist = hypot(aimStartX - aimCurrentX, aimStartY - aimCurrentY)
-        if (pullDist < 24f) return emptyList()
+        if (pullDist < 16f) return emptyList<Pair<Float, Float>>() to null
 
         val pts = mutableListOf<Pair<Float, Float>>()
-        var px = shooter.x + 20f
-        var py = shooter.y - 10f
+        val (startX, startY) = getLaunchOrigin(shooter)
+        var px = startX
+        var py = startY
         var vx = aimVx
         var vy = aimVy
         val g = GRAVITY * shooter.type.gravityMul
         val wind = currentStage.wind
-        val step = 0.045f
+        val step = 0.036f
+        var impact: Pair<Float, Float>? = null
 
-        for (i in 0 until count) {
+        for (i in 0 until 55) {
             px += vx * step + 0.5f * wind * step * step
             py += vy * step + 0.5f * g * step * step
             vx += wind * step
             vy += g * step
-            if (py > StageCatalog.GROUND_Y) break
-            pts.add(px to py)
+
+            if (i % 2 == 0) {
+                pts.add(px to py)
+            }
+
+            if (py >= StageCatalog.GROUND_Y) {
+                impact = px to StageCatalog.GROUND_Y
+                break
+            }
+            val hitEnemyBlock = blocks.any { b ->
+                b.alive && !b.isPlayer && px >= b.x - 10f && px <= b.x + b.w + 10f && py >= b.y - 10f && py <= b.y + b.h + 10f
+            }
+            val hitEnemyHero = heroes.any { h ->
+                h.alive && !h.isPlayer && hypot(px - h.x, py - h.y) <= h.radius + 12f
+            }
+            if (hitEnemyBlock || hitEnemyHero) {
+                impact = px to py
+                break
+            }
+            if (px > StageCatalog.WORLD_W + 60f) break
         }
-        return pts
+        return pts to impact
     }
 
     fun hasSplittableTriFireInFlight(): Boolean =
@@ -333,36 +457,36 @@ class BattleEngine(
         p.hasSplit = true
         p.canSplit = false
         sound.playSplit()
+        shockwaves.add(Shockwave(p.x, p.y, 110f, 0xFFFFB703.toInt(), 0.35f, 0.35f))
         floatingTexts.add(
             FloatingText(
                 x = p.x,
-                y = p.y - 26f,
-                vy = -48f,
+                y = p.y - 34f,
+                vy = -52f,
                 text = Strings.splitText,
-                color = 0xFFFFB703.toInt(),
-                life = 0.95f,
-                maxLife = 0.95f,
-                textSize = 30f
+                color = 0xFFFFD166.toInt(),
+                life = 1.0f,
+                maxLife = 1.0f,
+                textSize = 36f
             )
         )
-        spawnExplosionParticles(p.x, p.y, 0xFFFF9F1C.toInt(), 12)
+        spawnExplosionParticles(p.x, p.y, 0xFFFF9F1C.toInt(), 16)
 
         val baseAngle = atan2(p.vy, p.vx)
         val speed = hypot(p.vx, p.vy) * 1.04f
-        val spread = 0.16f // ~9 deg up and down
-        val angles = floatArrayOf(baseAngle - spread, baseAngle + spread)
-        for (a in angles) {
+        val spread = 0.14f
+        for (a in floatArrayOf(baseAngle - spread, baseAngle + spread)) {
             projectiles.add(
                 Projectile(
                     isPlayer = p.isPlayer,
                     heroType = p.heroType,
-                    damage = p.damage * 0.88f,
-                    splashRadius = p.splashRadius * 0.85f,
+                    damage = p.damage * 0.90f,
+                    splashRadius = p.splashRadius * 0.88f,
                     x = p.x,
                     y = p.y,
                     vx = cos(a) * speed,
                     vy = sin(a) * speed,
-                    radius = 12f,
+                    radius = 15f,
                     canSplit = false,
                     hasSplit = true
                 )
@@ -372,8 +496,7 @@ class BattleEngine(
     }
 
     private fun launchProjectile(shooter: HeroUnit, vx: Float, vy: Float) {
-        val startX = shooter.x + if (shooter.isPlayer) 22f else -22f
-        val startY = shooter.y - 10f
+        val (startX, startY) = getLaunchOrigin(shooter)
         val p = Projectile(
             isPlayer = shooter.isPlayer,
             heroType = shooter.type,
@@ -384,16 +507,25 @@ class BattleEngine(
             vx = vx,
             vy = vy,
             radius = when (shooter.type) {
-                HeroType.CRUSHER -> 17f
-                HeroType.SNIPER -> 10f
-                else -> 14f
+                HeroType.CRUSHER -> 22f
+                HeroType.SNIPER -> 13f
+                else -> 18f
             },
             canSplit = (shooter.type == HeroType.TRIFIRE),
             pierceLeft = if (shooter.type == HeroType.SNIPER) 1 else 0
         )
         projectiles.add(p)
+        shooter.recoilTimer = 0.28f
+        if (shooter.isPlayer) {
+            playerCannonRecoil = 1f
+        } else {
+            enemyCannonRecoil = 1f
+            enemyCannonAngleDeg = Math.toDegrees(atan2(vy.toDouble(), (-vx).toDouble())).toFloat().coerceIn(-75f, -12f)
+        }
+
         sound.playLaunch(shooter.type)
-        spawnMuzzleSmoke(startX, startY, shooter.isPlayer)
+        spawnMuzzleBlast(startX, startY, shooter.isPlayer)
+        shockwaves.add(Shockwave(startX, startY, 68f, 0xFFFFD166.toInt(), 0.22f, 0.22f))
 
         if (!demoMode) {
             lastTurnWasPlayer = shooter.isPlayer
@@ -407,16 +539,32 @@ class BattleEngine(
         val dt = rawDt.coerceIn(0.001f, 0.035f)
         elapsedTime += dt
         windOffset += currentStage.wind * dt * 0.65f
-        chassisBobPhase += dt * 1.8f
+        chassisBobPhase += dt * 2.2f
 
-        if (shakeTimer > 0f) {
-            shakeTimer = (shakeTimer - dt).coerceAtLeast(0f)
+        // Smooth rolling castle entrance at start of battle
+        if (introProgress < 1f) {
+            introProgress = (introProgress + dt * 1.25f).coerceAtMost(1f)
+            if (Random.nextFloat() < 0.45f) {
+                spawnDustPuff(StageCatalog.PLAYER_BASE_X + 160f - (1f - introProgress) * 320f, StageCatalog.GROUND_Y - 4f)
+                spawnDustPuff(StageCatalog.ENEMY_BASE_X + 160f + (1f - introProgress) * 320f, StageCatalog.GROUND_Y - 4f)
+            }
         }
 
-        // Hero idle animation & flash fade
+        if (playerCannonRecoil > 0f) playerCannonRecoil = (playerCannonRecoil - dt * 4.5f).coerceAtLeast(0f)
+        if (enemyCannonRecoil > 0f) enemyCannonRecoil = (enemyCannonRecoil - dt * 4.5f).coerceAtLeast(0f)
+
+        // Micro hit-stop freeze for meaty impact feel
+        if (hitStopTimer > 0f) {
+            hitStopTimer = (hitStopTimer - dt).coerceAtLeast(0f)
+            return
+        }
+
+        if (shakeTimer > 0f) shakeTimer = (shakeTimer - dt).coerceAtLeast(0f)
+
         for (h in heroes) {
-            h.animPhase += dt * 3.1f
+            h.animPhase += dt * 3.2f
             if (h.flashTimer > 0f) h.flashTimer = (h.flashTimer - dt).coerceAtLeast(0f)
+            if (h.recoilTimer > 0f) h.recoilTimer = (h.recoilTimer - dt).coerceAtLeast(0f)
         }
         for (b in blocks) {
             if (b.flashTimer > 0f) b.flashTimer = (b.flashTimer - dt).coerceAtLeast(0f)
@@ -425,6 +573,7 @@ class BattleEngine(
         updateProjectiles(dt)
         updateStructureGravity(dt)
         updateParticles(dt)
+        updateShockwaves(dt)
         updateFloatingTexts(dt)
 
         if (demoMode) {
@@ -434,9 +583,9 @@ class BattleEngine(
 
         when (phase) {
             TurnPhase.PROJECTILE_FLIGHT -> {
-                // Enemy AI auto-splits Tri-Fire near apex/descent
+                // Enemy AI auto-splits Tri-Fire during descent
                 for (p in projectiles.toList()) {
-                    if (p.active && !p.isPlayer && p.canSplit && !p.hasSplit && p.vy > 40f && p.x < 680f) {
+                    if (p.active && !p.isPlayer && p.canSplit && !p.hasSplit && p.vy > 30f && p.x < 720f) {
                         splitProjectile(p)
                     }
                 }
@@ -473,30 +622,32 @@ class BattleEngine(
             } else {
                 val shooter = sideHeroes.random()
                 val target = oppBlocks.random()
+                val (sx, sy) = getLaunchOrigin(shooter)
                 val (vx, vy) = solveBallisticShot(
-                    shooter.x, shooter.y - 10f,
+                    sx, sy,
                     target.centerX, target.centerY,
                     shooter.type.gravityMul,
-                    0.75f
+                    0.78f
                 )
-                // Silent demo shot
                 projectiles.add(
                     Projectile(
                         isPlayer = shooter.isPlayer,
                         heroType = shooter.type,
-                        damage = shooter.damage * 0.45f,
+                        damage = shooter.damage * 0.42f,
                         splashRadius = shooter.type.splashRadius * 0.85f,
-                        x = shooter.x + if (shooter.isPlayer) 20f else -20f,
-                        y = shooter.y - 10f,
+                        x = sx,
+                        y = sy,
                         vx = vx,
                         vy = vy,
-                        radius = 13f,
+                        radius = 17f,
                         canSplit = false
                     )
                 )
+                if (shooter.isPlayer) playerCannonRecoil = 0.9f else enemyCannonRecoil = 0.9f
+                spawnMuzzleBlast(sx, sy, shooter.isPlayer)
                 demoSidePlayer = !demoSidePlayer
             }
-            demoFireTimer = 2.4f
+            demoFireTimer = 2.3f
         }
         projectiles.removeAll { !it.active }
     }
@@ -519,16 +670,30 @@ class BattleEngine(
 
                 if (s == 0) {
                     p.trail.add(p.x to p.y)
-                    if (p.trail.size > 18) p.trail.removeAt(0)
+                    if (p.trail.size > 22) p.trail.removeAt(0)
+                    // Emit fiery sparks behind projectile
+                    if (Random.nextFloat() < 0.65f) {
+                        particles.add(
+                            Particle(
+                                x = p.x + (Random.nextFloat() - 0.5f) * 8f,
+                                y = p.y + (Random.nextFloat() - 0.5f) * 8f,
+                                vx = -p.vx * 0.08f + (Random.nextFloat() - 0.5f) * 45f,
+                                vy = -p.vy * 0.08f + (Random.nextFloat() - 0.5f) * 45f,
+                                size = 5f + Random.nextFloat() * 6f,
+                                color = if (Random.nextBoolean()) 0xFFFFB703.toInt() else 0xFFFF5722.toInt(),
+                                life = 0.25f,
+                                maxLife = 0.25f,
+                                gravity = -30f
+                            )
+                        )
+                    }
                 }
 
-                // Out of bounds
-                if (p.x < -120f || p.x > StageCatalog.WORLD_W + 120f || p.y < -650f) {
+                if (p.x < -160f || p.x > StageCatalog.WORLD_W + 160f || p.y < -800f) {
                     p.active = false
                     break
                 }
 
-                // Ground impact
                 if (p.y + p.radius >= StageCatalog.GROUND_Y) {
                     p.y = StageCatalog.GROUND_Y - p.radius
                     detonateProjectile(p, directHero = null, directBlock = null)
@@ -536,7 +701,6 @@ class BattleEngine(
                     break
                 }
 
-                // Hero hit check (opposing heroes)
                 val hitHero = heroes.firstOrNull { h ->
                     h.alive && h.isPlayer != p.isPlayer &&
                         hypot(p.x - h.x, p.y - h.y) <= (p.radius + h.radius)
@@ -545,14 +709,13 @@ class BattleEngine(
                     detonateProjectile(p, directHero = hitHero, directBlock = null)
                     if (p.pierceLeft > 0) {
                         p.pierceLeft--
-                        p.vx *= 0.82f
+                        p.vx *= 0.84f
                     } else {
                         p.active = false
                     }
                     break
                 }
 
-                // Block hit check (opposing blocks)
                 val hitBlock = blocks.firstOrNull { b ->
                     b.alive && b.isPlayer != p.isPlayer &&
                         p.x + p.radius >= b.x && p.x - p.radius <= b.x + b.w &&
@@ -576,9 +739,12 @@ class BattleEngine(
         val isHeavy = (p.heroType == HeroType.BOMBER || p.heroType == HeroType.CRUSHER)
         if (!demoMode) {
             sound.playExplosion(heavy = isHeavy)
+            if (directHero != null || directBlock != null) {
+                hitStopTimer = 0.045f
+            }
         }
-        shakeTimer = if (isHeavy) 0.28f else 0.16f
-        shakeIntensity = if (isHeavy) 12f else 6.5f
+        shakeTimer = if (isHeavy) 0.34f else 0.22f
+        shakeIntensity = if (isHeavy) 15f else 9f
 
         val expColor = when (p.heroType) {
             HeroType.SNIPER -> 0xFF34D399.toInt()
@@ -587,15 +753,18 @@ class BattleEngine(
             HeroType.CRUSHER -> 0xFFF59E0B.toInt()
             HeroType.BOMBER -> 0xFFFF5722.toInt()
         }
-        spawnExplosionParticles(p.x, p.y, expColor, if (isHeavy) 24 else 15)
+        shockwaves.add(Shockwave(p.x, p.y, p.splashRadius * 1.15f, expColor, 0.38f, 0.38f))
+        shockwaves.add(Shockwave(p.x, p.y, p.splashRadius * 0.65f, 0xFFFFF1B8.toInt(), 0.24f, 0.24f))
+        spawnExplosionParticles(p.x, p.y, expColor, if (isHeavy) 32 else 22)
 
-        // Splash & direct damage to opposing blocks
+        var totalBlockDmg = 0f
+
         for (b in blocks) {
             if (!b.alive || b.isPlayer == p.isPlayer) continue
             val dist = hypot(b.centerX - p.x, b.centerY - p.y)
             val isDirect = (b.id == directBlock?.id)
             if (isDirect || dist <= p.splashRadius) {
-                val falloff = if (isDirect) 1.0f else (1f - (dist / p.splashRadius) * 0.68f).coerceAtLeast(0.25f)
+                val falloff = if (isDirect) 1.0f else (1f - (dist / p.splashRadius) * 0.62f).coerceAtLeast(0.28f)
                 var mult = 1.0f
                 if (p.heroType == HeroType.CRUSHER && (b.material == BlockMaterial.STONE || b.material == BlockMaterial.STEEL)) {
                     mult = 2.0f
@@ -603,8 +772,9 @@ class BattleEngine(
                     mult = 1.35f
                 }
                 val dmg = p.damage * falloff * mult
+                totalBlockDmg += dmg
                 b.hp -= dmg
-                b.flashTimer = 0.18f
+                b.flashTimer = 0.22f
                 if (b.hp <= 0f) {
                     b.hp = 0f
                     spawnBlockDebris(b)
@@ -612,55 +782,68 @@ class BattleEngine(
             }
         }
 
-        // Splash & direct damage to opposing heroes
+        if (totalBlockDmg > 15f && !demoMode) {
+            floatingTexts.add(
+                FloatingText(
+                    x = p.x,
+                    y = p.y - 42f,
+                    vy = -62f,
+                    text = "-${totalBlockDmg.toInt()}",
+                    color = 0xFFFFD166.toInt(),
+                    life = 1.05f,
+                    maxLife = 1.05f,
+                    textSize = 36f
+                )
+            )
+        }
+
         for (h in heroes) {
             if (!h.alive || h.isPlayer == p.isPlayer) continue
             val dist = hypot(h.x - p.x, h.y - p.y)
             val isDirect = (h.id == directHero?.id)
-            if (isDirect || dist <= p.splashRadius + h.radius * 0.6f) {
-                val falloff = if (isDirect) 1.15f else (1f - (dist / (p.splashRadius + h.radius)) * 0.65f).coerceAtLeast(0.25f)
+            if (isDirect || dist <= p.splashRadius + h.radius * 0.7f) {
+                val falloff = if (isDirect) 1.18f else (1f - (dist / (p.splashRadius + h.radius)) * 0.62f).coerceAtLeast(0.28f)
                 val crit = isDirect && p.heroType == HeroType.SNIPER
                 val dmg = p.damage * falloff * (if (crit) 1.35f else 1.0f)
                 h.hp = (h.hp - dmg).coerceAtLeast(0f)
-                h.flashTimer = 0.25f
+                h.flashTimer = 0.28f
 
                 if (!demoMode) {
                     floatingTexts.add(
                         FloatingText(
                             x = h.x,
-                            y = h.y - 38f,
-                            vy = -58f,
+                            y = h.y - 54f,
+                            vy = -66f,
                             text = if (crit) "${Strings.critHit} -${dmg.toInt()}" else "-${dmg.toInt()}",
-                            color = if (crit) 0xFFFFD166.toInt() else 0xFFFF5A5F.toInt(),
-                            life = 1.1f,
-                            maxLife = 1.1f,
-                            textSize = if (crit) 34f else 28f
+                            color = if (crit) 0xFFFFE066.toInt() else 0xFFFF4D4F.toInt(),
+                            life = 1.25f,
+                            maxLife = 1.25f,
+                            textSize = if (crit) 42f else 36f
                         )
                     )
                 }
                 if (!h.alive) {
-                    spawnExplosionParticles(h.x, h.y, h.type.accentColor, 18)
+                    spawnExplosionParticles(h.x, h.y, h.type.accentColor, 24)
+                    shockwaves.add(Shockwave(h.x, h.y, 120f, 0xFFFFD166.toInt(), 0.42f, 0.42f))
                 }
             }
         }
+        if (!demoMode) listener?.onHudChanged()
     }
 
-    /**
-     * Vertical column gravity collapse: when lower blocks break, upper blocks & heroes drop onto the surface below.
-     */
     private fun updateStructureGravity(dt: Float) {
         val sides = booleanArrayOf(true, false)
         for (isPlayerSide in sides) {
             for (col in 0 until StageCatalog.COLS) {
                 val colBlocks = blocks
                     .filter { it.isPlayer == isPlayerSide && it.col == col && it.alive }
-                    .sortedByDescending { it.y } // bottom-most first (larger y = lower on screen)
+                    .sortedByDescending { it.y }
 
                 var supportTopY = StageCatalog.DECK_Y
                 for (b in colBlocks) {
                     val targetY = supportTopY - b.h
                     if (b.y < targetY - 0.5f) {
-                        b.vy += 1250f * dt
+                        b.vy += 1280f * dt
                         b.y += b.vy * dt
                         if (b.y >= targetY) {
                             val impactSpeed = b.vy
@@ -678,12 +861,11 @@ class BattleEngine(
                     supportTopY = b.y
                 }
 
-                // Heroes standing on this column
                 val colHeroes = heroes.filter { it.isPlayer == isPlayerSide && it.col == col && it.alive }
                 for (h in colHeroes) {
                     val targetY = supportTopY - h.radius
                     if (h.y < targetY - 0.5f) {
-                        h.vy += 1250f * dt
+                        h.vy += 1280f * dt
                         h.y += h.vy * dt
                         if (h.y >= targetY) {
                             val fallSpeed = h.vy
@@ -692,17 +874,17 @@ class BattleEngine(
                             if (fallSpeed > 320f && !demoMode) {
                                 val fallDmg = ((fallSpeed - 280f) * 0.09f).coerceAtMost(35f)
                                 h.hp = (h.hp - fallDmg).coerceAtLeast(0f)
-                                h.flashTimer = 0.22f
+                                h.flashTimer = 0.24f
                                 floatingTexts.add(
                                     FloatingText(
                                         x = h.x,
-                                        y = h.y - 34f,
-                                        vy = -50f,
+                                        y = h.y - 44f,
+                                        vy = -54f,
                                         text = "-${fallDmg.toInt()}",
                                         color = 0xFFFF9F1C.toInt(),
-                                        life = 0.9f,
-                                        maxLife = 0.9f,
-                                        textSize = 26f
+                                        life = 0.95f,
+                                        maxLife = 0.95f,
+                                        textSize = 32f
                                     )
                                 )
                             }
@@ -742,7 +924,6 @@ class BattleEngine(
             aiThinkTimer = 0.85f
         } else {
             phase = TurnPhase.PLAYER_AIM
-            // Auto-ensure an alive hero is selected
             getActivePlayerHero()
         }
         listener?.onHudChanged()
@@ -751,7 +932,7 @@ class BattleEngine(
     private fun emitFinished(victory: Boolean) {
         if (finishedEmitted) return
         finishedEmitted = true
-        var goldEarned = 0
+        val goldEarned: Int
         var trophiesEarned = 0
         if (victory) {
             sound.playVictory()
@@ -779,11 +960,9 @@ class BattleEngine(
             return
         }
 
-        // Cycle through alive enemy heroes
         lastEnemyHeroIdx = (lastEnemyHeroIdx + 1) % aliveEnemies.size
         val shooter = aliveEnemies[lastEnemyHeroIdx]
 
-        // If enemy has a Healer and allies/blocks are damaged, heal 45% of the time
         if (shooter.type == HeroType.HEALER) {
             val damagedCount = blocks.count { !it.isPlayer && it.alive && it.hp < it.maxHp * 0.72f } +
                 aliveEnemies.count { it.hp < it.maxHp * 0.75f }
@@ -793,7 +972,6 @@ class BattleEngine(
             }
         }
 
-        // Pick a player target (prefer alive player heroes, sometimes front shield block)
         val alivePlayers = heroes.filter { it.isPlayer && it.alive }
         val playerBlocks = blocks.filter { it.isPlayer && it.alive }
 
@@ -804,12 +982,13 @@ class BattleEngine(
             val tb = playerBlocks.random()
             tb.centerX to tb.centerY
         } else {
-            240f to 620f
+            250f to 620f
         }
 
+        val (sx, sy) = getLaunchOrigin(shooter)
         val (vx, vy) = solveBallisticShot(
-            startX = shooter.x - 22f,
-            startY = shooter.y - 10f,
+            startX = sx,
+            startY = sy,
             targetX = targetX,
             targetY = targetY,
             gravityMul = shooter.type.gravityMul,
@@ -818,10 +997,6 @@ class BattleEngine(
         launchProjectile(shooter, vx, vy)
     }
 
-    /**
-     * Analytically solves ballistic velocity (vx, vy) including desert wind acceleration,
-     * with controlled inaccuracy spread scaled by stage difficulty.
-     */
     private fun solveBallisticShot(
         startX: Float,
         startY: Float,
@@ -835,22 +1010,17 @@ class BattleEngine(
         val g = GRAVITY * gravityMul
         val wind = currentStage.wind
 
-        // Choose a pleasing high-arc flight time proportional to horizontal distance
-        val flightTime = (abs(dx) / 680f).coerceIn(1.25f, 2.05f)
+        val flightTime = (abs(dx) / 690f).coerceIn(1.15f, 1.95f)
 
         var vx = (dx - 0.5f * wind * flightTime * flightTime) / flightTime
         var vy = (dy - 0.5f * g * flightTime * flightTime) / flightTime
 
-        // Apply inaccuracy jitter based on stage AI accuracy (0.55..0.95)
-        val spread = (1f - accuracy).coerceIn(0.03f, 0.45f)
-        val jitterVx = (Random.nextFloat() * 2f - 1f) * 190f * spread
-        val jitterVy = (Random.nextFloat() * 2f - 1f) * 150f * spread
-        vx += jitterVx
-        vy += jitterVy
+        val spread = (1f - accuracy).coerceIn(0.01f, 0.45f)
+        vx += (Random.nextFloat() * 2f - 1f) * 185f * spread
+        vy += (Random.nextFloat() * 2f - 1f) * 145f * spread
 
-        // Clamp total velocity so shots stay fair
         val spd = hypot(vx, vy)
-        val maxSpd = MAX_LAUNCH_SPEED * 1.12f
+        val maxSpd = MAX_LAUNCH_SPEED * 1.10f
         if (spd > maxSpd) {
             val k = maxSpd / spd
             vx *= k
@@ -860,21 +1030,21 @@ class BattleEngine(
     }
 
     private fun spawnExplosionParticles(x: Float, y: Float, mainColor: Int, count: Int) {
-        val colors = intArrayOf(mainColor, 0xFFFFD166.toInt(), 0xFFFF7A00.toInt(), 0xFFE5E7EB.toInt())
+        val colors = intArrayOf(mainColor, 0xFFFFE066.toInt(), 0xFFFF6B00.toInt(), 0xFFFEF3C7.toInt(), 0xFF475569.toInt())
         for (i in 0 until count) {
             val angle = Random.nextFloat() * (2f * PI.toFloat())
-            val speed = 80f + Random.nextFloat() * 340f
+            val speed = 100f + Random.nextFloat() * 400f
             particles.add(
                 Particle(
                     x = x,
                     y = y,
                     vx = cos(angle) * speed,
-                    vy = sin(angle) * speed - 90f,
-                    size = 5f + Random.nextFloat() * 9f,
+                    vy = sin(angle) * speed - 110f,
+                    size = 7f + Random.nextFloat() * 13f,
                     color = colors[i % colors.size],
-                    life = 0.35f + Random.nextFloat() * 0.45f,
-                    maxLife = 0.8f,
-                    gravity = 520f,
+                    life = 0.38f + Random.nextFloat() * 0.50f,
+                    maxLife = 0.88f,
+                    gravity = if (i % 5 == 4) -60f else 540f,
                     isRect = (i % 3 == 0)
                 )
             )
@@ -884,80 +1054,81 @@ class BattleEngine(
     private fun spawnBlockDebris(b: CastleBlock) {
         val col = when (b.material) {
             BlockMaterial.WOOD -> 0xFF9C6631.toInt()
-            BlockMaterial.STONE -> 0xFFD4A76A.toInt()
+            BlockMaterial.STONE -> 0xFFD9AE73.toInt()
             BlockMaterial.STEEL -> 0xFF64748B.toInt()
         }
-        for (i in 0 until 12) {
+        for (i in 0 until 16) {
             particles.add(
                 Particle(
                     x = b.centerX + (Random.nextFloat() - 0.5f) * b.w * 0.7f,
                     y = b.centerY + (Random.nextFloat() - 0.5f) * b.h * 0.7f,
-                    vx = (Random.nextFloat() - 0.5f) * 320f,
-                    vy = -120f - Random.nextFloat() * 240f,
-                    size = 7f + Random.nextFloat() * 9f,
+                    vx = (Random.nextFloat() - 0.5f) * 380f,
+                    vy = -150f - Random.nextFloat() * 280f,
+                    size = 9f + Random.nextFloat() * 11f,
                     color = col,
-                    life = 0.55f + Random.nextFloat() * 0.45f,
-                    maxLife = 1.0f,
-                    gravity = 840f,
+                    life = 0.60f + Random.nextFloat() * 0.48f,
+                    maxLife = 1.08f,
+                    gravity = 880f,
                     rotation = Random.nextFloat() * 360f,
-                    vRot = (Random.nextFloat() - 0.5f) * 420f,
+                    vRot = (Random.nextFloat() - 0.5f) * 460f,
                     isRect = true
                 )
             )
         }
     }
 
-    private fun spawnMuzzleSmoke(x: Float, y: Float, rightDir: Boolean) {
+    private fun spawnMuzzleBlast(x: Float, y: Float, rightDir: Boolean) {
         val dir = if (rightDir) 1f else -1f
-        for (i in 0 until 8) {
+        for (i in 0 until 14) {
+            val isFire = i < 7
             particles.add(
                 Particle(
                     x = x,
                     y = y,
-                    vx = dir * (60f + Random.nextFloat() * 140f),
-                    vy = -40f + (Random.nextFloat() - 0.5f) * 100f,
-                    size = 7f + Random.nextFloat() * 8f,
-                    color = 0xFFD6D3D1.toInt(),
-                    life = 0.3f + Random.nextFloat() * 0.25f,
-                    maxLife = 0.55f,
-                    gravity = -40f
+                    vx = dir * (90f + Random.nextFloat() * 220f),
+                    vy = -55f + (Random.nextFloat() - 0.5f) * 140f,
+                    size = if (isFire) 9f + Random.nextFloat() * 8f else 11f + Random.nextFloat() * 10f,
+                    color = if (isFire) 0xFFFFB703.toInt() else 0xFFE5E7EB.toInt(),
+                    life = if (isFire) 0.22f else 0.45f,
+                    maxLife = 0.45f,
+                    gravity = -50f
                 )
             )
         }
     }
 
     private fun spawnDustPuff(x: Float, y: Float) {
-        for (i in 0 until 5) {
+        for (i in 0 until 4) {
             particles.add(
                 Particle(
                     x = x + (Random.nextFloat() - 0.5f) * 34f,
                     y = y,
                     vx = (Random.nextFloat() - 0.5f) * 90f,
                     vy = -25f - Random.nextFloat() * 55f,
-                    size = 5f + Random.nextFloat() * 6f,
+                    size = 7f + Random.nextFloat() * 8f,
                     color = 0xFFE6C58D.toInt(),
-                    life = 0.35f,
-                    maxLife = 0.35f,
-                    gravity = 120f
+                    life = 0.38f,
+                    maxLife = 0.38f,
+                    gravity = 90f
                 )
             )
         }
     }
 
     private fun spawnHealBurst(x: Float, y: Float) {
-        for (i in 0 until 18) {
+        for (i in 0 until 22) {
             val angle = Random.nextFloat() * (2f * PI.toFloat())
-            val r = 20f + Random.nextFloat() * 110f
+            val r = 20f + Random.nextFloat() * 120f
             particles.add(
                 Particle(
                     x = x + cos(angle) * r,
                     y = y + sin(angle) * r,
-                    vx = (Random.nextFloat() - 0.5f) * 40f,
-                    vy = -90f - Random.nextFloat() * 90f,
-                    size = 6f + Random.nextFloat() * 7f,
+                    vx = (Random.nextFloat() - 0.5f) * 45f,
+                    vy = -95f - Random.nextFloat() * 100f,
+                    size = 7f + Random.nextFloat() * 8f,
                     color = if (i % 2 == 0) 0xFF34D399.toInt() else 0xFFA7F3D0.toInt(),
-                    life = 0.65f + Random.nextFloat() * 0.35f,
-                    maxLife = 1.0f,
+                    life = 0.70f + Random.nextFloat() * 0.35f,
+                    maxLife = 1.05f,
                     gravity = -30f
                 )
             )
@@ -977,6 +1148,15 @@ class BattleEngine(
             pt.x += pt.vx * dt
             pt.y += pt.vy * dt
             pt.rotation += pt.vRot * dt
+        }
+    }
+
+    private fun updateShockwaves(dt: Float) {
+        val it = shockwaves.iterator()
+        while (it.hasNext()) {
+            val sw = it.next()
+            sw.life -= dt
+            if (sw.life <= 0f) it.remove()
         }
     }
 

@@ -1,0 +1,67 @@
+package com.emaraty.harbalhusun
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+
+/**
+ * Loads and caches all hand-painted WebP game sprites (backgrounds, rolling wagon, blocks, dome, cannon, 5 heroes)
+ * along with horizontally mirrored enemy-facing variants for zero per-frame allocation.
+ */
+class GameAssets(context: Context) {
+    private val res = context.resources
+
+    val bgSunset: Bitmap = decode(R.drawable.bg_sunset_oasis)
+    val bgNight: Bitmap = decode(R.drawable.bg_arabian_night)
+    val bgNoon: Bitmap = decode(R.drawable.bg_golden_noon)
+
+    val wagonRight: Bitmap = decode(R.drawable.siege_wagon)
+    val wagonLeft: Bitmap = flipH(wagonRight)
+
+    val cannonRight: Bitmap = decode(R.drawable.siege_cannon)
+    val cannonLeft: Bitmap = flipH(cannonRight)
+
+    val blockWood: Bitmap = decode(R.drawable.block_wood)
+    val blockStone: Bitmap = decode(R.drawable.block_stone)
+    val blockSteel: Bitmap = decode(R.drawable.block_steel)
+    val roofDome: Bitmap = decode(R.drawable.roof_dome)
+
+    val heroesRight: Map<HeroType, Bitmap> = mapOf(
+        HeroType.BOMBER to decode(R.drawable.hero_bomber),
+        HeroType.SNIPER to decode(R.drawable.hero_sniper),
+        HeroType.TRIFIRE to decode(R.drawable.hero_trifire),
+        HeroType.CRUSHER to decode(R.drawable.hero_crusher),
+        HeroType.HEALER to decode(R.drawable.hero_healer)
+    )
+
+    val heroesLeft: Map<HeroType, Bitmap> = heroesRight.mapValues { (_, bmp) -> flipH(bmp) }
+
+    fun getBackground(theme: ArenaTheme): Bitmap = when (theme) {
+        ArenaTheme.SUNSET_OASIS -> bgSunset
+        ArenaTheme.ARABIAN_NIGHT -> bgNight
+        ArenaTheme.GOLDEN_NOON -> bgNoon
+    }
+
+    fun getBlock(mat: BlockMaterial): Bitmap = when (mat) {
+        BlockMaterial.WOOD -> blockWood
+        BlockMaterial.STONE -> blockStone
+        BlockMaterial.STEEL -> blockSteel
+    }
+
+    fun getHero(type: HeroType, facingRight: Boolean): Bitmap =
+        (if (facingRight) heroesRight[type] else heroesLeft[type]) ?: heroesRight.values.first()
+
+    private fun decode(resId: Int): Bitmap {
+        val opts = BitmapFactory.Options().apply {
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeResource(res, resId, opts)
+    }
+
+    private fun flipH(src: Bitmap): Bitmap {
+        val m = Matrix().apply { preScale(-1f, 1f) }
+        return Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+    }
+}
