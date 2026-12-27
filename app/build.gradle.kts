@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,21 +7,23 @@ plugins {
 
 android {
     namespace = "com.emaraty.harbalhusun"
-    compileSdk = 35
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.emaraty.harbalhusun"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 34
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     signingConfigs {
         create("release") {
+            enableV1Signing = true
+            enableV2Signing = true
             val propsFile = file("../keystore/signing.properties")
             if (propsFile.exists()) {
-                val props = java.util.Properties()
+                val props = Properties()
                 propsFile.inputStream().use { props.load(it) }
                 storeFile = file(props.getProperty("storeFile", "../keystore/harb_alhusun_release.jks"))
                 storePassword = props.getProperty("storePassword", "")

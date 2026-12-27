@@ -168,47 +168,50 @@ class GameCanvasView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val now = SystemClock.uptimeMillis()
-        val dt = ((now - lastFrameMs) / 1000f).coerceIn(0.001f, 0.05f)
-        lastFrameMs = now
+        try {
+            val now = SystemClock.uptimeMillis()
+            val dt = ((now - lastFrameMs) / 1000f).coerceIn(0.001f, 0.05f)
+            lastFrameMs = now
 
-        engine.update(dt)
+            engine.update(dt)
 
-        val w = width
-        val h = height
-        if (w <= 0 || h <= 0) return
-        if (cachedW != w || cachedH != h) {
-            recomputeViewport(w, h)
+            val w = width
+            val h = height
+            if (w <= 0 || h <= 0) return
+            if (cachedW != w || cachedH != h) {
+                recomputeViewport(w, h)
+            }
+            val theme = engine.currentStage.theme
+            ensureShaders(w, h, theme)
+
+            // 1. Full-bleed sky & desert backdrop in screen space (no black bars on Z Fold!)
+            drawFullBleedBackdrop(canvas, w.toFloat(), h.toFloat(), theme)
+
+            // 2. World-space battlefield with optional screen shake
+            canvas.save()
+            var shakeX = 0f
+            var shakeY = 0f
+            if (engine.shakeTimer > 0f) {
+                val mag = engine.shakeIntensity * (engine.shakeTimer / 0.28f).coerceAtMost(1f)
+                shakeX = (sin(engine.elapsedTime * 75f) * mag)
+                shakeY = (cos(engine.elapsedTime * 63f) * mag)
+            }
+            canvas.translate(offsetX + shakeX * worldScale, offsetY + shakeY * worldScale)
+            canvas.scale(worldScale, worldScale)
+
+            drawWindDustStreaks(canvas)
+            drawSiegeChassis(canvas, isPlayer = true)
+            drawSiegeChassis(canvas, isPlayer = false)
+            drawBlocks(canvas)
+            drawHeroes(canvas)
+            drawAimTrajectory(canvas)
+            drawProjectiles(canvas)
+            drawParticles(canvas)
+            drawFloatingTexts(canvas)
+
+            canvas.restore()
+        } catch (_: Throwable) {
         }
-        val theme = engine.currentStage.theme
-        ensureShaders(w, h, theme)
-
-        // 1. Full-bleed sky & desert backdrop in screen space (no black bars on Z Fold!)
-        drawFullBleedBackdrop(canvas, w.toFloat(), h.toFloat(), theme)
-
-        // 2. World-space battlefield with optional screen shake
-        canvas.save()
-        var shakeX = 0f
-        var shakeY = 0f
-        if (engine.shakeTimer > 0f) {
-            val mag = engine.shakeIntensity * (engine.shakeTimer / 0.28f).coerceAtMost(1f)
-            shakeX = (sin(engine.elapsedTime * 75f) * mag)
-            shakeY = (cos(engine.elapsedTime * 63f) * mag)
-        }
-        canvas.translate(offsetX + shakeX * worldScale, offsetY + shakeY * worldScale)
-        canvas.scale(worldScale, worldScale)
-
-        drawWindDustStreaks(canvas)
-        drawSiegeChassis(canvas, isPlayer = true)
-        drawSiegeChassis(canvas, isPlayer = false)
-        drawBlocks(canvas)
-        drawHeroes(canvas)
-        drawAimTrajectory(canvas)
-        drawProjectiles(canvas)
-        drawParticles(canvas)
-        drawFloatingTexts(canvas)
-
-        canvas.restore()
 
         if (running) {
             postInvalidateOnAnimation()

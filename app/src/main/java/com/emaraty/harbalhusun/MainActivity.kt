@@ -68,86 +68,119 @@ class MainActivity : Activity(), BattleListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        storage = GameStorage(this)
-        Strings.isArabic = storage.isArabic
-        sound = SoundEngine(this, storage)
-        engine = BattleEngine(storage, sound).also { it.listener = this }
+        try {
+            storage = GameStorage(this)
+            Strings.isArabic = storage.isArabic
+            sound = SoundEngine(this, storage)
+            engine = BattleEngine(storage, sound).also { it.listener = this }
 
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        applyImmersiveFullscreen()
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        rootLayout = FrameLayout(this).apply {
-            setBackgroundColor(0xFF140D22.toInt())
-        }
-
-        canvasView = GameCanvasView(this, engine)
-        rootLayout.addView(
-            canvasView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        battleHudLayer = FrameLayout(this)
-        rootLayout.addView(
-            battleHudLayer,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        overlayLayer = FrameLayout(this)
-        rootLayout.addView(
-            overlayLayer,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-        )
-
-        rootLayout.setOnApplyWindowInsetsListener { _, insets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val cutout = insets.displayCutout
-                insetLeft = cutout?.safeInsetLeft ?: 0
-                insetTop = cutout?.safeInsetTop ?: 0
-                insetRight = cutout?.safeInsetRight ?: 0
-                insetBottom = cutout?.safeInsetBottom ?: 0
+            rootLayout = FrameLayout(this).apply {
+                setBackgroundColor(0xFF140D22.toInt())
             }
-            applySafeMargins()
-            insets
+
+            canvasView = GameCanvasView(this, engine)
+            rootLayout.addView(
+                canvasView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            battleHudLayer = FrameLayout(this)
+            rootLayout.addView(
+                battleHudLayer,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            overlayLayer = FrameLayout(this)
+            rootLayout.addView(
+                overlayLayer,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+
+            rootLayout.setOnApplyWindowInsetsListener { _, insets ->
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val cutout = insets.displayCutout
+                        insetLeft = cutout?.safeInsetLeft ?: 0
+                        insetTop = cutout?.safeInsetTop ?: 0
+                        insetRight = cutout?.safeInsetRight ?: 0
+                        insetBottom = cutout?.safeInsetBottom ?: 0
+                    }
+                    applySafeMargins()
+                } catch (_: Throwable) {
+                }
+                insets
+            }
+
+            setContentView(rootLayout)
+
+            engine.startDemoBackdrop()
+            showScreen(ScreenMode.HOME)
+
+            rootLayout.post {
+                applyImmersiveFullscreen()
+            }
+        } catch (t: Throwable) {
+            val errTv = TextView(this).apply {
+                text = "Startup Error:\n${t.javaClass.simpleName}: ${t.message}\n${t.stackTraceToString().take(800)}"
+                setTextColor(Color.WHITE)
+                setBackgroundColor(0xFF1F1228.toInt())
+                setPadding(32, 32, 32, 32)
+            }
+            setContentView(errTv)
         }
+    }
 
-        setContentView(rootLayout)
-
-        engine.startDemoBackdrop()
-        showScreen(ScreenMode.HOME)
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveFullscreen()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        applyImmersiveFullscreen()
-        canvasView.resumeLoop()
+        if (::rootLayout.isInitialized) {
+            rootLayout.post { applyImmersiveFullscreen() }
+        }
+        if (::canvasView.isInitialized) {
+            canvasView.resumeLoop()
+        }
     }
 
     override fun onPause() {
         super.onPause()
         // Auto-pause cleanly when user switches apps or locks screen during battle
-        if (currentScreen == ScreenMode.BATTLE && !engine.demoMode && !engine.paused) {
+        if (::engine.isInitialized && currentScreen == ScreenMode.BATTLE && !engine.demoMode && !engine.paused) {
             engine.paused = true
             showScreen(ScreenMode.PAUSE)
         }
-        canvasView.pauseLoop()
+        if (::canvasView.isInitialized) {
+            canvasView.pauseLoop()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         // Smooth foldable fold/unfold transition (Samsung Z Fold) without restarting battle!
-        applyImmersiveFullscreen()
-        canvasView.requestLayout()
-        rootLayout.post {
-            renderCurrentScreen()
+        if (::canvasView.isInitialized) {
+            canvasView.requestLayout()
+        }
+        if (::rootLayout.isInitialized) {
+            rootLayout.post {
+                applyImmersiveFullscreen()
+                renderCurrentScreen()
+            }
         }
     }
 
@@ -203,22 +236,29 @@ class MainActivity : Activity(), BattleListener {
     }
 
     private fun applyImmersiveFullscreen() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(false)
-            window.insetsController?.let { controller ->
-                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = window.attributes
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = lp
             }
-        } else {
-            @Suppress("DEPRECATION")
-            window.decorView.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-                    View.SYSTEM_UI_FLAG_FULLSCREEN or
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.insetsController?.let { controller ->
+                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                window.decorView.systemUiVisibility = (
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                        View.SYSTEM_UI_FLAG_FULLSCREEN or
+                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    )
+            }
+        } catch (_: Throwable) {
         }
     }
 
