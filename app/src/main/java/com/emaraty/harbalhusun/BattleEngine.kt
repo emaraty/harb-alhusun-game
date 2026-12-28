@@ -125,6 +125,8 @@ class BattleEngine(
     private var demoFireTimer: Float = 1.6f
     private var demoSidePlayer: Boolean = true
     private var finishedEmitted: Boolean = false
+    var playerReinforcementUsed: Boolean = false
+        private set
 
     val playerHeroes: List<HeroUnit> get() = heroes.filter { it.isPlayer }
     val enemyHeroes: List<HeroUnit> get() = heroes.filter { !it.isPlayer }
@@ -228,6 +230,7 @@ class BattleEngine(
         cameraFocusX = StageCatalog.WORLD_W * 0.5f
         targetCameraFocusX = StageCatalog.WORLD_W * 0.5f
         cameraHoldTimer = 0f
+        playerReinforcementUsed = false
 
         val (pBlocks, pHeroes) = StageCatalog.buildCastle(
             isPlayer = true,
@@ -370,10 +373,73 @@ class BattleEngine(
         )
         spawnHealBurst(healer.x, healer.y)
 
+        // One-time Reinforcement Ally Hero Summon when player activates the Engineer/Healer!
+        if (healer.isPlayer && !playerReinforcementUsed) {
+            summonPlayerReinforcement()
+        }
+
         lastTurnWasPlayer = healer.isPlayer
         phase = TurnPhase.SETTLING
-        settleTimer = 0.75f
+        settleTimer = 0.85f
         listener?.onHudChanged()
+    }
+
+    private fun summonPlayerReinforcement() {
+        playerReinforcementUsed = true
+        val aliveTypes = heroes.filter { it.isPlayer && it.alive }.map { it.type }.toSet()
+        val preferredOrder = listOf(HeroType.CRUSHER, HeroType.TRIFIRE, HeroType.BOMBER, HeroType.SNIPER)
+        val allyType = preferredOrder.firstOrNull { it !in aliveTypes } ?: HeroType.CRUSHER
+
+        // Pick an open column on the player's fortress (prefer front column 3, else any column without alive player hero)
+        val occupiedCols = heroes.filter { it.isPlayer && it.alive }.map { it.col }.toSet()
+        val chosenCol = when {
+            3 !in occupiedCols -> 3
+            else -> (0 until StageCatalog.COLS).firstOrNull { it !in occupiedCols } ?: 3
+        }
+
+        val colTopY = blocks
+            .filter { it.isPlayer && it.col == chosenCol && it.alive }
+            .minOfOrNull { it.y } ?: StageCatalog.DECK_Y
+
+        val allyX = StageCatalog.PLAYER_BASE_X + chosenCol * StageCatalog.BLOCK_W + StageCatalog.BLOCK_W * 0.5f
+        val spawnY = (colTopY - 210f).coerceAtLeast(140f)
+        val lvl = storage.getHeroLevel(allyType)
+        val maxHp = allyType.baseHp * (1f + (lvl - 1) * 0.14f)
+        val newId = (heroes.maxOfOrNull { it.id } ?: 900) + 1
+
+        val ally = HeroUnit(
+            id = newId,
+            isPlayer = true,
+            type = allyType,
+            level = lvl,
+            col = chosenCol,
+            x = allyX,
+            y = spawnY,
+            radius = 38f,
+            maxHp = maxHp,
+            hp = maxHp,
+            vy = 60f,
+            flashTimer = 0.45f,
+            animPhase = 0.5f,
+            isReinforcement = true
+        )
+        heroes.add(ally)
+
+        shockwaves.add(Shockwave(allyX, colTopY - 45f, 195f, 0xFFFFE066.toInt(), 0.62f, 0.62f))
+        shockwaves.add(Shockwave(allyX, colTopY - 45f, 130f, 0xFF34D399.toInt(), 0.45f, 0.45f))
+        spawnHealBurst(allyX, colTopY - 50f)
+        floatingTexts.add(
+            FloatingText(
+                x = allyX,
+                y = colTopY - 120f,
+                vy = -44f,
+                text = "★ ${Strings.allySummoned} (${Strings.heroName(allyType)})",
+                color = 0xFFFFE57F.toInt(),
+                life = 1.9f,
+                maxLife = 1.9f,
+                textSize = 36f
+            )
+        )
     }
 
     private fun getLaunchOrigin(shooter: HeroUnit): Pair<Float, Float> {

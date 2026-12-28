@@ -7,6 +7,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -26,6 +28,7 @@ import kotlin.math.abs
 class MainActivity : Activity(), BattleListener {
 
     private enum class ScreenMode {
+        SPLASH,
         HOME,
         BATTLE,
         CASTLE,
@@ -46,7 +49,15 @@ class MainActivity : Activity(), BattleListener {
     private lateinit var overlayLayer: FrameLayout
     private lateinit var battleHudLayer: FrameLayout
 
-    private var currentScreen: ScreenMode = ScreenMode.HOME
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private var splashProgress: Int = 0
+    private var splashReady: Boolean = false
+    private var splashProgressFill: View? = null
+    private var splashStatusTv: TextView? = null
+    private var splashEnterBtn: TextView? = null
+    private var splashBarWrap: FrameLayout? = null
+
+    private var currentScreen: ScreenMode = ScreenMode.SPLASH
     private var previousScreenBeforeSettings: ScreenMode = ScreenMode.HOME
     private var inspectedLevelInMap: Int = 1
 
@@ -122,8 +133,10 @@ class MainActivity : Activity(), BattleListener {
             setContentView(rootLayout)
 
             engine.startDemoBackdrop()
-            music.start(trackId = 0, boss = false)
-            showScreen(ScreenMode.HOME)
+            splashProgress = 0
+            splashReady = false
+            showScreen(ScreenMode.SPLASH)
+            startSplashLoadingSequence()
 
             rootLayout.post { applyImmersiveFullscreen() }
         } catch (t: Throwable) {
@@ -146,7 +159,7 @@ class MainActivity : Activity(), BattleListener {
         super.onResume()
         if (::rootLayout.isInitialized) rootLayout.post { applyImmersiveFullscreen() }
         if (::canvasView.isInitialized) canvasView.resumeLoop()
-        if (::music.isInitialized) music.resume()
+        if (::music.isInitialized && currentScreen != ScreenMode.SPLASH) music.resume()
     }
 
     override fun onPause() {
@@ -161,6 +174,7 @@ class MainActivity : Activity(), BattleListener {
 
     override fun onDestroy() {
         super.onDestroy()
+        uiHandler.removeCallbacksAndMessages(null)
         if (::music.isInitialized) music.stop()
     }
 
@@ -208,7 +222,7 @@ class MainActivity : Activity(), BattleListener {
                 sound.playClick()
                 returnToMenu()
             }
-            ScreenMode.HOME -> finish()
+            ScreenMode.SPLASH, ScreenMode.HOME -> finish()
         }
     }
 
@@ -287,6 +301,7 @@ class MainActivity : Activity(), BattleListener {
         overlayLayer.visibility = View.VISIBLE
 
         when (currentScreen) {
+            ScreenMode.SPLASH -> buildSplashOverlay()
             ScreenMode.HOME -> buildHomeOverlay()
             ScreenMode.CASTLE -> buildCastleOverlay()
             ScreenMode.STAGES -> buildStagesOverlay()
@@ -295,6 +310,193 @@ class MainActivity : Activity(), BattleListener {
             ScreenMode.RESULT -> buildResultOverlay()
             ScreenMode.BATTLE -> {}
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // ILLUSTRATED COMIC STORY LOADING & ENTER GAME SPLASH SCREEN
+    // -------------------------------------------------------------------------
+    private fun startSplashLoadingSequence() {
+        uiHandler.removeCallbacksAndMessages(null)
+        val tick = object : Runnable {
+            override fun run() {
+                if (currentScreen != ScreenMode.SPLASH) return
+                splashProgress = (splashProgress + 4).coerceAtMost(100)
+                updateSplashProgressUi()
+                if (splashProgress < 100) {
+                    uiHandler.postDelayed(this, 75L)
+                } else {
+                    splashReady = true
+                    updateSplashProgressUi()
+                }
+            }
+        }
+        uiHandler.postDelayed(tick, 120L)
+    }
+
+    private fun updateSplashProgressUi() {
+        val statusText = when {
+            splashProgress < 35 -> "${Strings.loadingStep1}  $splashProgress%"
+            splashProgress < 70 -> "${Strings.loadingStep2}  $splashProgress%"
+            splashProgress < 100 -> "${Strings.loadingStep3}  $splashProgress%"
+            else -> "✨ ${Strings.loadingReady}  100%"
+        }
+        splashStatusTv?.text = statusText
+
+        splashProgressFill?.let { fill ->
+            val wrapW = splashBarWrap?.width ?: 0
+            if (wrapW > 0) {
+                val targetW = ((wrapW - dp(6)) * (splashProgress / 100f)).toInt().coerceAtLeast(dp(8))
+                fill.layoutParams = fill.layoutParams.apply { width = targetW }
+                fill.requestLayout()
+            }
+        }
+
+        splashEnterBtn?.let { btn ->
+            if (splashReady) {
+                btn.alpha = 1f
+                btn.isEnabled = true
+                btn.visibility = View.VISIBLE
+            } else {
+                btn.alpha = 0.45f
+                btn.isEnabled = false
+            }
+        }
+    }
+
+    private fun buildSplashOverlay() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(0xF6120B20.toInt())
+            setPadding(dp(14), dp(8), dp(14), dp(10))
+            isClickable = true
+        }
+
+        // Top Bar: Crest + Title + Language Switch
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val logoMini = ImageView(this).apply {
+            setImageBitmap(assets.uiLogoCrest)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        topBar.addView(logoMini, LinearLayout.LayoutParams(dp(44), dp(34)))
+        topBar.addView(makeSpacer(dp(8)))
+        topBar.addView(TextView(this).apply {
+            text = "${Strings.appTitle}  —  ${Strings.appSubtitle}"
+            setTextColor(0xFFFFE57F.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 2f, 0xCC000000.toInt())
+        })
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar.addView(
+            makeGlossyButton(
+                if (Strings.isArabic) "EN" else "عربي",
+                0xFF5B21B6.toInt(), 0xFF3B0764.toInt(), 0xFFFDE047.toInt(),
+                textSizeSp = 12.5f, padH = dp(12), padV = dp(5)
+            ) {
+                sound.playClick()
+                storage.isArabic = !storage.isArabic
+                renderCurrentScreen()
+            }
+        )
+        root.addView(topBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(makeSpacer(dp(6)))
+
+        // Centerpiece: Hand-Painted 3-Panel Arabian Comic Story Triptych!
+        val comicFrame = FrameLayout(this).apply {
+            background = makeGlossyPanel(0xFF2B1908.toInt(), 0xFF140A03.toInt(), 0xFFFFD166.toInt(), dp(14), dp(2))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        val comicImg = ImageView(this).apply {
+            setImageBitmap(assets.splashStoryComic)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        comicFrame.addView(comicImg, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(comicFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(makeSpacer(dp(6)))
+
+        // 3 Story Caption Pills aligned directly beneath the Left, Center, Right comic panels!
+        val captionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR // Always align Panel 1 Left, Panel 2 Center, Panel 3 Right!
+        }
+        val captions = arrayOf(Strings.storyPanel1, Strings.storyPanel2, Strings.storyPanel3)
+        for (i in 0..2) {
+            val cap = TextView(this).apply {
+                text = captions[i]
+                setTextColor(0xFFFFF8DC.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                background = makeGlossyPanel(0xDD271740.toInt(), 0xDD140B24.toInt(), 0xFFD4AF37.toInt(), dp(10), dp(1))
+            }
+            captionsRow.addView(cap, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(3), 0, dp(3), 0)
+            })
+        }
+        root.addView(captionsRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(makeSpacer(dp(7)))
+
+        // Bottom Loading Bar + Enter Game Button Row
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val barCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        splashStatusTv = TextView(this).apply {
+            setTextColor(0xFFFDE68A.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        barCol.addView(splashStatusTv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        barCol.addView(makeSpacer(dp(4)))
+
+        val barWrap = FrameLayout(this).apply {
+            background = makeGlossyPanel(0xFF1F1633.toInt(), 0xFF0E0A18.toInt(), 0xFFFFD166.toInt(), dp(10), dp(2))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        splashBarWrap = barWrap
+        val barFill = View(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFFF59E0B.toInt(), 0xFF22C55E.toInt())
+            ).apply { cornerRadius = dp(7).toFloat() }
+        }
+        splashProgressFill = barFill
+        barWrap.addView(barFill, FrameLayout.LayoutParams(dp(12), ViewGroup.LayoutParams.MATCH_PARENT))
+        barCol.addView(barWrap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(20)))
+
+        bottomRow.addView(barCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.35f))
+        bottomRow.addView(makeSpacer(dp(12)))
+
+        // Big Glowing "دخول اللعبة / ENTER GAME" Button!
+        val enterBtn = makeGlossyButton(
+            "⚔  ${Strings.enterGame}",
+            0xFF22C55E.toInt(), 0xFF15803D.toInt(), 0xFFFFF1A8.toInt(),
+            textSizeSp = 16.5f, padH = dp(24), padV = dp(11)
+        ) {
+            if (!splashReady) return@makeGlossyButton
+            sound.playClick()
+            music.start(trackId = 0, boss = false)
+            showScreen(ScreenMode.HOME)
+        }
+        splashEnterBtn = enterBtn
+        bottomRow.addView(enterBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        root.addView(bottomRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        overlayLayer.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        root.post { updateSplashProgressUi() }
     }
 
     // -------------------------------------------------------------------------
@@ -650,41 +852,57 @@ class MainActivity : Activity(), BattleListener {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8), dp(4), dp(10), dp(4))
+                setPadding(dp(7), dp(4), dp(9), dp(4))
                 background = makeGlossyPanel(topCol, botCol, borderCol, dp(14), if (isSelected) dp(2) else dp(1))
                 alpha = if (h.alive) 1f else 0.42f
                 isClickable = h.alive
-                setOnClickListener { engine.selectPlayerHeroById(h.id) }
+                setOnClickListener {
+                    if (isSelected && h.type == HeroType.HEALER && engine.phase == TurnPhase.PLAYER_AIM) {
+                        engine.castHealerQuickSelf()
+                    } else {
+                        engine.selectPlayerHeroById(h.id)
+                    }
+                }
             }
 
             val avatar = ImageView(this).apply {
                 setImageBitmap(assets.getHero(h.type, facingRight = true))
                 scaleType = ImageView.ScaleType.FIT_CENTER
             }
-            card.addView(avatar, LinearLayout.LayoutParams(dp(34), dp(34)))
-            card.addView(makeSpacer(dp(6)))
+            card.addView(avatar, LinearLayout.LayoutParams(dp(32), dp(32)))
+            card.addView(makeSpacer(dp(5)))
 
             val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val prefix = if (h.isReinforcement) "★ " else ""
             infoCol.addView(TextView(this).apply {
-                text = "${Strings.heroName(h.type)} ${Strings.levelShort}${h.level}"
-                setTextColor(if (isSelected) 0xFFFFE57F.toInt() else Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                text = "$prefix${Strings.heroName(h.type)} ${Strings.levelShort}${h.level}"
+                setTextColor(if (isSelected) 0xFFFFE57F.toInt() else if (h.isReinforcement) 0xFF99F6E4.toInt() else Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             })
             infoCol.addView(TextView(this).apply {
                 text = if (h.alive) "❤ ${h.hp.toInt()}/${h.maxHp.toInt()}" else "✖"
                 setTextColor(if (h.alive) 0xFF86EFAC.toInt() else 0xFFFCA5A5.toInt())
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             })
             card.addView(infoCol)
 
             bar.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                setMargins(dp(4), 0, dp(4), 0)
+                setMargins(dp(3), 0, dp(3), 0)
             })
         }
 
         val showHeal = (engine.phase == TurnPhase.PLAYER_AIM && activeHero?.type == HeroType.HEALER && activeHero.alive)
-        hudHealBtn?.visibility = if (showHeal) View.VISIBLE else View.GONE
+        hudHealBtn?.let { btn ->
+            btn.visibility = if (showHeal) View.VISIBLE else View.GONE
+            if (showHeal) {
+                btn.text = if (!engine.playerReinforcementUsed) {
+                    "✨ ${Strings.healAndSummon}"
+                } else {
+                    "✨ ${Strings.healCast}"
+                }
+            }
+        }
     }
 
     // -------------------------------------------------------------------------

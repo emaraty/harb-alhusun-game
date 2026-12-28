@@ -40,6 +40,7 @@ class GameAssets(context: Context) {
     val uiLogoCrest: Bitmap = decode(R.drawable.ui_logo_crest)
     val uiVictoryCrest: Bitmap = decode(R.drawable.ui_victory_crest)
     val uiDefeatCrest: Bitmap = decode(R.drawable.ui_defeat_crest)
+    val splashStoryComic: Bitmap = decode(R.drawable.splash_story_comic)
 
     val heroesRight: Map<HeroType, Bitmap> = mapOf(
         HeroType.BOMBER to decode(R.drawable.hero_bomber),

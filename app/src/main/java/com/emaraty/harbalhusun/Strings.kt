@@ -62,8 +62,20 @@ object Strings {
     val select get() = t("اختيار", "SELECT")
     val notEnoughGold get() = t("الذهب غير كافٍ!", "Not enough gold!")
     val healCast get() = t("إصلاح!", "HEAL!")
+    val healAndSummon get() = t("إصلاح + استدعاء حليف (1×)", "HEAL + SUMMON ALLY (1x)")
+    val allySummoned get() = t("وصل حليف للمساعدة!", "ALLY JOINED!")
     val critHit get() = t("ضربة حرجة!", "CRIT!")
     val splitText get() = t("انقسام ×3!", "SPLIT x3!")
+
+    // Illustrated Comic Story Splash & Loading Screen strings
+    val storyPanel1 get() = t("1. زحفت قلاع الغزاة نحو واحات الصحراء!", "1. Enemy fortresses marched on the oasis!")
+    val storyPanel2 get() = t("2. تجمّع الأبطال الخمسة للدفاع عن الحصن!", "2. Five Arabian heroes rallied to defend!")
+    val storyPanel3 get() = t("3. صوّب مدافعك وحطّم الأعداء عبر 50 مستوى!", "3. Aim your cannons across 50 levels!")
+    val loadingStep1 get() = t("جاري تجهيز القلاع المتحركة...", "Preparing rolling fortresses...")
+    val loadingStep2 get() = t("استدعاء أبطال الصحراء الخمسة...", "Summoning the five desert heroes...")
+    val loadingStep3 get() = t("شحن المدافع النحاسية والموسيقى الحربية...", "Loading brass cannons & war drums...")
+    val loadingReady get() = t("القلاع جاهزة للمعركة!", "Fortresses ready for battle!")
+    val enterGame get() = t("دخول اللعبة", "ENTER GAME")
 
     fun heroName(type: HeroType): String = when (type) {
         HeroType.BOMBER -> t("المدفعجي", "Bomber")
@@ -78,7 +90,7 @@ object Strings {
         HeroType.SNIPER -> t("سهم سريع يصيب الأبطال بدقة", "Fast piercing sniper arrow")
         HeroType.TRIFIRE -> t("المس بالهواء لينقسم 3 كرات نار", "Tap mid-air to split into 3")
         HeroType.CRUSHER -> t("صخرة تحطم الحجر والفولاذ ×2", "Heavy boulder 2x vs Stone/Steel")
-        HeroType.HEALER -> t("يصلح جدرانك ويعالج أبطالك", "Repairs walls & heals allies")
+        HeroType.HEALER -> t("يصلح قلعتك ويستدعي حليفاً لمرة واحدة!", "Heals walls & summons an ally once!")
     }
 
     fun materialName(mat: BlockMaterial): String = when (mat) {

@@ -516,6 +516,13 @@ class GameCanvasView(
             paint.color = 0x77120904
             canvas.drawOval(cx - 32f, h.y + h.radius - 7f, cx + 32f, h.y + h.radius + 9f, paint)
 
+            // Subtle shimmering golden-turquoise aura for summoned reinforcement champion
+            if (h.isReinforcement) {
+                val auraPulse = 1f + 0.10f * sin(engine.elapsedTime * 5.2f)
+                paint.color = 0x4434D399
+                canvas.drawOval(cx - 38f * auraPulse, h.y + h.radius - 9f, cx + 38f * auraPulse, h.y + h.radius + 11f, paint)
+            }
+
             // Active player hero golden selection aura & pointer
             if (h.id == activePlayerId) {
                 val pulse = 1f + 0.12f * sin(engine.elapsedTime * 6.5f)
@@ -566,6 +573,7 @@ class GameCanvasView(
 
             val hpFrac = (h.hp / h.maxHp).coerceIn(0f, 1f)
             paint.color = when {
+                h.isReinforcement -> 0xFF2DD4BF.toInt()
                 h.isPlayer && hpFrac > 0.45f -> 0xFF22C55E.toInt()
                 !h.isPlayer && hpFrac > 0.45f -> 0xFFEF4444.toInt()
                 hpFrac > 0.22f -> 0xFFF59E0B.toInt()
@@ -573,6 +581,14 @@ class GameCanvasView(
             }
             rectF.set(bx, by, bx + barW * hpFrac, by + barH)
             canvas.drawRoundRect(rectF, 4f, 4f, paint)
+
+            if (h.isReinforcement) {
+                textOutlinePaint.textSize = 20f
+                textPaint.textSize = 20f
+                textPaint.color = 0xFFFFE57F.toInt()
+                canvas.drawText("★", bx - 10f, by + 11f, textOutlinePaint)
+                canvas.drawText("★", bx - 10f, by + 11f, textPaint)
+            }
         }
     }
 

@@ -82,7 +82,8 @@ data class HeroUnit(
     var vy: Float = 0f,
     var flashTimer: Float = 0f,
     var animPhase: Float = 0f,
-    var recoilTimer: Float = 0f
+    var recoilTimer: Float = 0f,
+    val isReinforcement: Boolean = false
 ) {
     val alive: Boolean get() = hp > 0f
     val damage: Float get() = type.baseDamage * (1f + (level - 1) * 0.14f)
